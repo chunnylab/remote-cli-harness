@@ -6,6 +6,13 @@
 
 ![How remote-cli-harness works](docs/diagrams/how-it-works/how-it-works.png)
 
+`remote-cli-harness` is a small, auditable Go binary that bridges your local `tmux` sessions and your own Telegram bot without exposing your machine to the internet:
+
+1. **Live console as text**: When you attach to a session (`/attach <session>` or tap a button from `/sessions`), the daemon runs `tmux capture-pane` locally and updates a single Telegram message in place via `editMessageText` whenever output changes.
+2. **Type in Telegram like a local console**: Plain messages sent in an attached chat or topic go straight into that pane via `tmux send-keys -l` + `Enter` (prefix `//` to forward slash commands such as `//compact`). Each Telegram Topic acts as an independent tab, supporting up to 5 concurrent sessions.
+3. **Zero open ports and zero third-party relays**: The daemon connects outbound to the Telegram Bot API over HTTPS long-polling (30s). It opens no listening ports, calls no AI APIs, and sends nothing to any third-party backend.
+4. **Zero external dependencies and strict input guards**: Compiled with Go's standard library only (`go.mod` has no third-party packages). Only chats in `TELEGRAM_ALLOWED_CHAT_IDS` can interact with the bot, and direct input is restricted to allowlisted harnesses (`SAY_PROGRAMS`); plain shells (`bash`, `zsh`) stay locked until verified with a 6-digit TOTP code via `/unlock`.
+
 Source `.drawio` and generator: [`docs/diagrams/how-it-works/`](docs/diagrams/how-it-works/README.md).
 
 ## Architecture and trust boundaries
