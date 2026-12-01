@@ -1,3 +1,5 @@
 .env
 remote-cli-harness
 *.log
+docs/diagrams/*/tools/vendor
+docs/diagrams/*/tools/lint/
