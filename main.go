@@ -112,7 +112,7 @@ func loadEnvFile(path string) {
 
 func loadConfig() *Config {
 	home, _ := os.UserHomeDir()
-	loadEnvFile(filepath.Join(home, ".config", "hermes-agent", ".env"))
+	loadEnvFile(filepath.Join(home, ".config", "remote-cli-harness", ".env"))
 	loadEnvFile(".env")
 
 	cfg := &Config{
@@ -142,7 +142,7 @@ func loadConfig() *Config {
 	if v := strings.TrimSpace(os.Getenv("WATCH_TOPIC_ID")); v != "" && cfg.WatchTopicID == 0 {
 		log.Printf("WATCH_TOPIC_ID=%q is not a number: /watch will show in the main conversation", v)
 	}
-	cfg.WorkspaceDir = filepath.Join(home, ".config", "hermes-agent", "workspace")
+	cfg.WorkspaceDir = filepath.Join(home, ".config", "remote-cli-harness", "workspace")
 	_ = os.MkdirAll(cfg.WorkspaceDir, 0700)
 	if cfg.ReasoningLevel == "" {
 		cfg.ReasoningLevel = "low"
@@ -181,13 +181,13 @@ func loadConfig() *Config {
 		cfg.IMAPHost = "imap.gmail.com:993"
 	}
 	if cfg.RulesPath == "" {
-		cfg.RulesPath = filepath.Join(home, ".config", "hermes-agent", "rules.json")
+		cfg.RulesPath = filepath.Join(home, ".config", "remote-cli-harness", "rules.json")
 	} else {
 		cfg.RulesPath = expandHome(cfg.RulesPath, home)
 	}
-	cfg.StatePath = filepath.Join(home, ".config", "hermes-agent", "notified.json")
+	cfg.StatePath = filepath.Join(home, ".config", "remote-cli-harness", "notified.json")
 	if cfg.LogDir == "" {
-		cfg.LogDir = filepath.Join(home, ".config", "hermes-agent", "logs")
+		cfg.LogDir = filepath.Join(home, ".config", "remote-cli-harness", "logs")
 	} else {
 		cfg.LogDir = expandHome(cfg.LogDir, home)
 	}
@@ -258,7 +258,7 @@ func main() {
 		return
 	}
 	if cfg.TelegramToken == "" {
-		log.Fatal("TELEGRAM_BOT_TOKEN is required (set in ~/.config/hermes-agent/.env)")
+		log.Fatal("TELEGRAM_BOT_TOKEN is required (set in ~/.config/remote-cli-harness/.env)")
 	}
 
 	app := &App{
@@ -282,7 +282,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Printf("hermes-agent started (hermes=%s, reasoning=%s, toolsets=%s, allowed_chats=%d, cron=%v, logs=%s)",
+	log.Printf("remote-cli-harness started (hermes=%s, reasoning=%s, toolsets=%s, allowed_chats=%d, cron=%v, logs=%s)",
 		cfg.HermesBin, cfg.ReasoningLevel, cfg.Toolsets, len(cfg.AllowedChatIDs), cfg.CronTimes, cfg.LogDir)
 
 	if !storeExisted && cfg.IMAPEmail != "" && cfg.IMAPAppPassword != "" {
@@ -296,7 +296,7 @@ func main() {
 	}
 
 	app.runTelegramLoop(ctx)
-	log.Println("hermes-agent stopped cleanly")
+	log.Println("remote-cli-harness stopped cleanly")
 }
 
 // --- Hermes On-Demand Runner ---
@@ -627,7 +627,7 @@ func whoamiReply(chatID, topicID int64, bootstrap bool) string {
 		fmt.Fprintf(&b, "\nTopic ID: %d (set WATCH_TOPIC_ID=%d to stream /watch here)", topicID, topicID)
 	}
 	if bootstrap {
-		fmt.Fprintf(&b, "\n\nAdd TELEGRAM_ALLOWED_CHAT_IDS=%d to ~/.config/hermes-agent/.env and restart hermes-agent.", chatID)
+		fmt.Fprintf(&b, "\n\nAdd TELEGRAM_ALLOWED_CHAT_IDS=%d to ~/.config/remote-cli-harness/.env and restart remote-cli-harness.", chatID)
 	}
 	return b.String()
 }
@@ -684,7 +684,7 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 			}
 		}
 		a.sendMessage(ctx, chatID, fmt.Sprintf(
-			"hermes-agent status\n- Uptime: %s\n- Wrapper Heap: %.1f MB (Hermes idle = 0 MB)\n- Reasoning: %s\n- Toolsets (MCP-only): %s\n- Cron: %v\n- IMAP IDLE: %s\n- อีเมลที่แจ้งแล้ว (30 วัน): %d\n- บันทึกวิธีคิด (Decision Logs): %d รายการ (%s)",
+			"remote-cli-harness status\n- Uptime: %s\n- Wrapper Heap: %.1f MB (Hermes idle = 0 MB)\n- Reasoning: %s\n- Toolsets (MCP-only): %s\n- Cron: %v\n- IMAP IDLE: %s\n- อีเมลที่แจ้งแล้ว (30 วัน): %d\n- บันทึกวิธีคิด (Decision Logs): %d รายการ (%s)",
 			time.Since(a.startTime).Round(time.Second),
 			float64(m.Alloc)/1024/1024,
 			r,

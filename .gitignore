@@ -1,5 +1,5 @@
 .env
-hermes-agent
+remote-cli-harness
 *.log
 notified.json
 rules.json

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installer for hermes-agent (Telegram-to-tmux bridge + optional Hermes CLI wrapper).
+# Installer for remote-cli-harness (remote control for any CLI coding agent harness in tmux).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/lib/hermes-agent}"
-BIN_PATH="$INSTALL_DIR/hermes-agent"
-CONFIG_DIR="${CONFIG_DIR:-$HOME/.config/hermes-agent}"
+INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/lib/remote-cli-harness}"
+BIN_PATH="$INSTALL_DIR/remote-cli-harness"
+CONFIG_DIR="${CONFIG_DIR:-$HOME/.config/remote-cli-harness}"
 ENV_FILE="$CONFIG_DIR/.env"
 SERVICE_DIR="$HOME/.config/systemd/user"
-SERVICE_FILE="$SERVICE_DIR/hermes-agent.service"
+SERVICE_FILE="$SERVICE_DIR/remote-cli-harness.service"
 
 NON_INTERACTIVE=0
 NO_SYSTEMD=0
@@ -22,12 +22,12 @@ Usage: ./install.sh [options]
 Options:
   --non-interactive   Skip interactive .env prompts (use existing .env or template)
   --no-systemd        Skip installing and starting the systemd user service
-  --uninstall         Stop service and remove installed binary (keeps ~/.config/hermes-agent)
+  --uninstall         Stop service and remove installed binary (keeps ~/.config/remote-cli-harness)
   -h, --help          Show this help message
 
 Environment overrides:
-  INSTALL_DIR         Binary install directory (default: ~/.local/lib/hermes-agent)
-  CONFIG_DIR          Config directory (default: ~/.config/hermes-agent)
+  INSTALL_DIR         Binary install directory (default: ~/.local/lib/remote-cli-harness)
+  CONFIG_DIR          Config directory (default: ~/.config/remote-cli-harness)
 EOF
 }
 
@@ -41,13 +41,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-info()  { printf '[hermes-agent] %s\n' "$*"; }
-warn()  { printf '[hermes-agent] WARNING: %s\n' "$*" >&2; }
-die()   { printf '[hermes-agent] ERROR: %s\n' "$*" >&2; exit 1; }
+info()  { printf '[remote-cli-harness] %s\n' "$*"; }
+warn()  { printf '[remote-cli-harness] WARNING: %s\n' "$*" >&2; }
+die()   { printf '[remote-cli-harness] ERROR: %s\n' "$*" >&2; exit 1; }
 
 if [[ "$UNINSTALL" -eq 1 ]]; then
   if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
-    systemctl --user disable --now hermes-agent.service 2>/dev/null || true
+    systemctl --user disable --now remote-cli-harness.service 2>/dev/null || true
     rm -f "$SERVICE_FILE"
     systemctl --user daemon-reload || true
     info "Removed systemd user service."
@@ -72,13 +72,13 @@ fi
 
 # 2. Build and install binary
 mkdir -p "$INSTALL_DIR"
-info "Building hermes-agent..."
+info "Building remote-cli-harness..."
 (cd "$SCRIPT_DIR" && go build -o "$BIN_PATH.new" .)
 mv "$BIN_PATH.new" "$BIN_PATH"
 chmod 755 "$BIN_PATH"
 info "Installed binary to $BIN_PATH"
 
-# 4. Prepare config directory and .env
+# 3. Prepare config directory and .env
 mkdir -p "$CONFIG_DIR"
 chmod 700 "$CONFIG_DIR"
 
@@ -119,7 +119,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
 
   if [[ "$NON_INTERACTIVE" -eq 0 && -t 0 ]]; then
     echo ""
-    echo "Configure Telegram tmux session access (press Enter to skip optional fields):"
+    echo "Configure Telegram access for your tmux CLI harnesses (press Enter to skip optional fields):"
 
     read -r -p "Telegram Bot Token (from @BotFather): " INPUT_TOKEN
     if [[ -n "$INPUT_TOKEN" ]]; then
@@ -131,12 +131,12 @@ if [[ ! -f "$ENV_FILE" ]]; then
       set_env_var "$ENV_FILE" "TELEGRAM_ALLOWED_CHAT_IDS" "$INPUT_CHATS"
     fi
 
-    read -r -p "Programs /say can type into without /unlock [claude,agy]: " INPUT_PROGS
+    read -r -p "Harness programs /say can type into without /unlock [claude,agy]: " INPUT_PROGS
     if [[ -n "$INPUT_PROGS" ]]; then
       set_env_var "$ENV_FILE" "SAY_PROGRAMS" "$INPUT_PROGS"
     fi
 
-    read -r -p "Generate a TOTP secret for /unlock? [Y/n]: " INPUT_GEN_TOTP
+    read -r -p "Generate a TOTP secret for /unlock (MFA for plain shells)? [Y/n]: " INPUT_GEN_TOTP
     if [[ -z "$INPUT_GEN_TOTP" || "$INPUT_GEN_TOTP" =~ ^[Yy]$ ]]; then
       if GENERATED_TOTP="$(generate_totp_secret)"; then
         set_env_var "$ENV_FILE" "TOTP_SECRET" "$GENERATED_TOTP"
@@ -155,14 +155,14 @@ else
   info "Keeping existing $ENV_FILE"
 fi
 
-# 5. Install systemd user service on Linux
+# 4. Install systemd user service on Linux
 SYSTEMD_INSTALLED=0
 if [[ "$NO_SYSTEMD" -eq 0 ]] && command -v systemctl >/dev/null 2>&1; then
   if systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$SERVICE_DIR"
     cat > "$SERVICE_FILE" <<EOF
 [Unit]
-Description=hermes-agent (Telegram tmux session bridge and optional Hermes CLI wrapper)
+Description=remote-cli-harness (Remote control for CLI coding agent harnesses in tmux)
 After=network-online.target
 Wants=network-online.target
 
@@ -177,14 +177,14 @@ MemoryMax=512M
 WantedBy=default.target
 EOF
     systemctl --user daemon-reload
-    systemctl --user enable hermes-agent.service >/dev/null
+    systemctl --user enable remote-cli-harness.service >/dev/null
     SYSTEMD_INSTALLED=1
     info "Installed and enabled $SERVICE_FILE"
 
     TOKEN_VALUE="$(grep -E '^TELEGRAM_BOT_TOKEN=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
     if [[ -n "$TOKEN_VALUE" ]]; then
-      systemctl --user restart hermes-agent.service
-      info "Started hermes-agent.service"
+      systemctl --user restart remote-cli-harness.service
+      info "Started remote-cli-harness.service"
     else
       warn "TELEGRAM_BOT_TOKEN is empty in $ENV_FILE; service was enabled but not started."
     fi
@@ -193,7 +193,7 @@ EOF
   fi
 fi
 
-# 6. Summary and next steps
+# 5. Summary and next steps
 echo ""
 info "Installation complete."
 if [[ -n "$GENERATED_TOTP" ]]; then
@@ -201,7 +201,7 @@ if [[ -n "$GENERATED_TOTP" ]]; then
   echo "TOTP secret saved to $ENV_FILE."
   echo "Add this key to your authenticator app (Google Authenticator, 1Password, Bitwarden, Authy):"
   echo "  Secret: $GENERATED_TOTP"
-  echo "  URI:    otpauth://totp/hermes-agent?secret=$GENERATED_TOTP&issuer=hermes-agent"
+  echo "  URI:    otpauth://totp/remote-cli-harness?secret=$GENERATED_TOTP&issuer=remote-cli-harness"
 fi
 
 echo ""
@@ -211,12 +211,12 @@ echo "  $STEP. Review $ENV_FILE and make sure TELEGRAM_BOT_TOKEN is set."
 STEP=$((STEP + 1))
 if [[ "$SYSTEMD_INSTALLED" -eq 1 ]]; then
   echo "  $STEP. Restart the service after any .env change:"
-  echo "       systemctl --user restart hermes-agent.service"
+  echo "       systemctl --user restart remote-cli-harness.service"
   STEP=$((STEP + 1))
   echo "  $STEP. Follow logs:"
-  echo "       journalctl --user -u hermes-agent.service -f"
+  echo "       journalctl --user -u remote-cli-harness.service -f"
 else
-  echo "  $STEP. Run the bot directly:"
+  echo "  $STEP. Run the daemon directly:"
   echo "       $BIN_PATH"
 fi
 STEP=$((STEP + 1))
