@@ -237,6 +237,7 @@ While attached to a session:
 - **Direct typing**: Plain messages in that chat or topic go straight to the attached `tmux` session, and the bot deletes your message so the live screen stays pinned at the bottom.
 - **Slash commands**: Prefix with `//` to send a slash command to the agent inside `tmux` (for example, `//clear` sends `/clear`).
 - **Quick-action buttons**: Each live screen includes `Enter`, `y`, `Esc`, `Ctrl+C`, `Detach`, and `Close & Clear` buttons.
+- **Formatting**: Every message is sent as Telegram HTML. `/peek` and the live screen sit in a monospaced block so columns stay aligned, and the bot's own cards use bold titles and inline code. Telegram applies its 4096-character limit after parsing, so escaping `<`, `>`, and `&` in a capture costs nothing.
 - **Rate-limit handling**: Edits occur only when non-animation output changes (plus a 30-second heartbeat for spinners and timers), scale with the number of concurrent streams, and automatically honor Telegram HTTP 429 `retry_after` responses.
 
 ## Configuration reference
@@ -272,6 +273,10 @@ Common issues:
 - **`tmux error: no server running`**: No `tmux` session exists yet under your user account. Start one with `tmux new -s work`.
 - **Bot ignores messages**: Check `journalctl --user -u remote-cli-harness.service -n 30` for `Blocked unauthorized chat_id=...` and add that ID to `TELEGRAM_ALLOWED_CHAT_IDS`.
 - **Input refused with unlock message**: The active pane is running a program not in `SAY_PROGRAMS` (for example `bash`). Either add the program to `SAY_PROGRAMS` or send `/unlock <6-digit-code>`.
+
+## Feedback
+
+Report a bug or share an idea with the [feedback form](https://script.google.com/macros/s/AKfycbxBYVSK8k6ia-IIxLrtlwMfz8ajjchtNa9fY1WnZ42DgF5B7C6xk0DtvBTNshyHQwK8/exec). It is an Apps Script web app that writes each submission to a Google Sheet. The source and deploy steps are in [`feedback/`](feedback/README.md) if you want to run your own. GitHub Issues work too.
 
 ## Related
 

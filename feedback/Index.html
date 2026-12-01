@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!-- Google shows this page inside an iframe, so the form must post to the top window. -->
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>remote-cli-harness feedback</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      padding: 32px 16px;
+      font: 17px/1.5 system-ui, sans-serif;
+      background: #fff;
+      color: #171717;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #171717; color: #f5f5f5; }
+    }
+    main { max-width: 560px; margin: 0 auto; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; }
+    p { margin: 0; color: #666; }
+    form { margin-top: 8px; }
+    label { display: block; margin: 16px 0 6px; font-weight: 600; }
+    textarea, input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px;
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 1px solid #8c8c8c;
+      border-radius: 6px;
+    }
+    textarea { resize: vertical; }
+    button {
+      margin-top: 16px;
+      padding: 10px 22px;
+      font: inherit;
+      font-weight: 600;
+      border: 0;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #fff;
+      cursor: pointer;
+    }
+    [role="status"] { margin: 0 0 16px; padding: 10px 12px; border-radius: 6px; background: #dcfce7; color: #14532d; }
+    .hp { position: absolute; left: -9999px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>remote-cli-harness feedback</h1>
+    <p>Bug reports, ideas, and things that did not work are all welcome.</p>
+    <? if (status) { ?><p role="status"><?!= status ?></p><? } ?>
+    <form method="post">
+      <label for="message">Message</label>
+      <textarea id="message" name="message" rows="6" maxlength="2000" required></textarea>
+      <label for="contact">Contact (optional)</label>
+      <input id="contact" name="contact" maxlength="100" placeholder="Telegram @username, email, or LinkedIn">
+      <div class="hp">
+        <label for="referral_code">Leave this field empty</label>
+        <input id="referral_code" name="referral_code" tabindex="-1" autocomplete="off">
+      </div>
+      <button type="submit">Send</button>
+    </form>
+  </main>
+</body>
+</html>
