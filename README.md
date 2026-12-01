@@ -10,14 +10,14 @@ Controlling long-running CLI coding agents from a phone has three recurring fric
 2. **Each harness requires its own remote UI**: Every coding agent ships a different web dashboard or mobile companion app, so switching harnesses means juggling separate tools.
 3. **Built-in remote features break with custom models**: For example, if you run Claude Code against a custom model provider such as Z.AI's GLM, its built-in remote feature stops working.
 
-`remote-cli-harness` removes all three by bridging local `tmux` sessions to Telegram. You open Telegram, check live progress (`/watch`, `/tail`), and send instructions (`/say`) immediately without SSH logins or dropped sessions.
+`remote-cli-harness` removes all three by bridging local `tmux` sessions to Telegram. You open Telegram, tap a session from the interactive `/sessions` card (or run `/attach <session>`), and type directly into that session without SSH logins or dropped connections.
 
-To keep your workstation safe if your Telegram account is ever compromised or exploited, direct `/say` input is allowed only when the target pane is running an allowlisted coding harness (`SAY_PROGRAMS`). If the pane is running a plain shell (`bash`, `zsh`) or any other program, `/say` refuses input until you verify with a 6-digit MFA (TOTP) code via `/unlock`.
+To keep your workstation safe if your Telegram account is ever compromised or exploited, direct input (typing, `/send`, and quick-action keys) is allowed only when the target pane is running an allowlisted coding harness (`SAY_PROGRAMS`). If the pane is running a plain shell (`bash`, `zsh`) or any other program, input is refused until you verify with a 6-digit MFA (TOTP) code via `/unlock`.
 
 ## Security model
 
-1. **Chat ID allowlist**: Messages from any chat not listed in `TELEGRAM_ALLOWED_CHAT_IDS` are ignored and logged. When `TELEGRAM_ALLOWED_CHAT_IDS` is empty, only `/whoami` responds so you can safely discover your chat ID.
-2. **Harness allowlist for `/say`**: `/say` types directly only into panes running programs listed in `SAY_PROGRAMS` (default: `claude,agy`). Any other program, including plain shells like `bash` or `zsh`, requires `/unlock`.
+1. **Chat ID allowlist**: Messages and button callbacks from any chat not listed in `TELEGRAM_ALLOWED_CHAT_IDS` are ignored and logged. When `TELEGRAM_ALLOWED_CHAT_IDS` is empty, only `/whoami` responds so you can safely discover your chat ID.
+2. **Harness allowlist for input**: Typing in an attached view, `/send`, and quick-action buttons (`Enter`, `y`, `Esc`, `Ctrl+C`) only send keys into panes running programs listed in `SAY_PROGRAMS` (default: `claude,agy`). Any other program, including plain shells like `bash` or `zsh`, requires `/unlock`.
 3. **MFA (TOTP) unlock with lockout**: `/unlock <code>` validates a 30-second RFC 6238 TOTP code from your authenticator app (with +/-1 step clock skew tolerance) and unlocks non-harness panes for `UNLOCK_MINUTES` (1 to 120 minutes). Five consecutive wrong codes lock `/unlock` for 10 minutes.
 4. **Exact session matching and log hygiene**: Session names are restricted to `[A-Za-z0-9_-]+` and verified with `tmux has-session -t =<name>` so a prefix never hits the wrong session. The Telegram bot token is stripped from HTTP error logs before reaching the journal.
 
@@ -61,6 +61,8 @@ Useful flags:
 2. Choose a display name and username.
 3. Copy the HTTP API token into `TELEGRAM_BOT_TOKEN` in `~/.config/remote-cli-harness/.env`.
 
+On startup, `remote-cli-harness` registers its command menu via `setMyCommands` so Telegram displays an interactive `/` command list automatically.
+
 ### 2. Find your Chat ID with `/whoami`
 
 If you do not know your numeric Telegram chat ID yet:
@@ -93,7 +95,7 @@ SAY_PROGRAMS=claude,agy,codex,opencode
 
 ### 4. Set up MFA (TOTP) for `/unlock` (optional, recommended)
 
-You only need `/unlock` if you want `/say` to type into non-harness panes such as a plain `bash` or `zsh` shell. If you ran `./install.sh` interactively, a secret was generated for you.
+You only need `/unlock` if you want to send input to non-harness panes such as a plain `bash` or `zsh` shell. If you ran `./install.sh` interactively, a secret was generated for you.
 
 To generate one manually:
 
@@ -103,17 +105,16 @@ python3 -c "import secrets,base64;print(base64.b32encode(secrets.token_bytes(20)
 
 Put the output in `TOTP_SECRET` in `~/.config/remote-cli-harness/.env`, then add that Base32 key to your authenticator app (Google Authenticator, 1Password, Bitwarden, or Authy) as a time-based 6-digit SHA1 key with a 30-second period.
 
-### 5. Set up a dedicated `/watch` topic (optional)
+### 5. Multi-session mode with Telegram Forum Topics (recommended)
 
-By default, `/watch` posts and edits its live screen inside the main chat. Typing other commands pushes that message upward.
+`remote-cli-harness` supports up to 5 concurrent attached sessions:
 
-To pin `/watch` to its own topic:
+1. Create a Telegram supergroup, enable **Topics**, add your bot as an administrator with **Manage Topics** and **Delete Messages** permissions, and add the group's Chat ID (via `/whoami`) to `TELEGRAM_ALLOWED_CHAT_IDS`.
+2. Send `/sessions` (or `/attach <session>`) in the main chat. The bot automatically creates a dedicated topic named after the session and streams its live screen there.
+3. Open that topic and type directly to send input to that `tmux` session. Prefix with `//` to forward a slash command (for example, `//compact` sends `/compact`).
+4. Tap **Detach** (`/detach`) to stop streaming and clear the live screen message, or tap **Close & Clear** (`/close`) to detach and delete the topic completely.
 
-1. Enable Topics on your bot (or use a Telegram group with Topics enabled and add your bot).
-2. Open the topic you want to use for live screens and send `/whoami`.
-3. Copy the printed `Topic ID` into `WATCH_TOPIC_ID` in `~/.config/remote-cli-harness/.env` and restart the service.
-
-While `/watch` is active in that topic, plain messages (without a leading `/`) and `/say` without a session name are sent directly to the watched session, and the bot deletes your sent messages so the live screen stays at the bottom.
+If you use a private DM chat instead of a Forum group, `/attach <session>` streams directly in the main chat (or in `WATCH_TOPIC_ID` if set) and lets you type directly until you `/detach`.
 
 ## Manual installation
 
@@ -177,26 +178,29 @@ tmux new -s work
 claude
 ```
 
-Then monitor and control it from Telegram:
+Then open Telegram and send `/start` or `/sessions` for interactive quick-action cards, or use any command directly:
 
 | Command | Description |
 |---|---|
-| `/ls` | List all `tmux` panes with session name, running program, and working directory |
-| `/tail <session> [lines]` | Capture the last 1 to 300 lines from a session (default: 80) |
-| `/watch <session>` | Stream the session screen by editing one message in place every 2 seconds when content changes |
-| `/stop` | Stop the active `/watch` stream |
-| `/say <session> <text>` | Type a single line into `<session>` and press Enter (exits copy mode first) |
-| `/unlock <6-digit-code>` | Unlock `/say` for non-harness panes for `UNLOCK_MINUTES` using your authenticator app |
+| `/sessions` | Show an interactive card of all `tmux` sessions with one-tap attach buttons (alias: `/ls`) |
+| `/attach <session>` | Attach live screen view to `<session>` (creates a dedicated topic in Forum groups) |
+| `/detach [session\|all]` | Detach and clear the live screen message without killing the `tmux` session |
+| `/close [session\|all]` | Detach, clear the live screen, and delete the session topic |
+| `/active` | Show all currently attached live sessions with Detach and Close buttons |
+| `/peek <session> [lines]` | Capture the last 1 to 300 lines from a session without attaching (default: 80) |
+| `/send <session> <text>` | Type a single line into `<session>` and press Enter (exits copy mode first) |
+| `/unlock <6-digit-code>` | Unlock input for non-harness panes for `UNLOCK_MINUTES` using your authenticator app |
 | `/lock` | Re-lock non-harness panes immediately |
-| `/whoami` | Show the current Chat ID and Topic ID (when sent in a topic) |
-| `/status` | Show uptime, memory usage, and configured harnesses |
-| `/help` | Show all available commands |
+| `/whoami` | Show the current Chat ID and Topic ID |
+| `/status` | Show uptime, memory usage, active streams, and configured harnesses |
+| `/help` | Show the interactive command card |
 
-How `/watch` handles Telegram rate limits:
+While attached to a session:
 
-- Edits happen only when non-animation pane output changes, plus a 30-second heartbeat for spinners and timers.
-- If Telegram returns HTTP 429 (`retry_after`), `/watch` waits the requested duration and backs off its edit interval (up to 10 seconds), then gradually returns toward 2 seconds after 30 minutes without a 429.
-- `/watch` stops when you send `/stop`, start another `/watch`, or hit 5 consecutive minutes of `tmux` or Telegram errors.
+- **Direct typing**: Plain messages in that chat or topic go straight to the attached `tmux` session, and the bot deletes your message so the live screen stays pinned at the bottom.
+- **Slash commands**: Prefix with `//` to send a slash command to the agent inside `tmux` (for example, `//clear` sends `/clear`).
+- **Quick-action buttons**: Each live screen includes `Enter`, `y`, `Esc`, `Ctrl+C`, `Detach`, and `Close & Clear` buttons.
+- **Rate-limit handling**: Edits occur only when non-animation output changes (plus a 30-second heartbeat for spinners and timers), scale with the number of concurrent streams, and automatically honor Telegram HTTP 429 `retry_after` responses.
 
 ## Configuration reference
 
@@ -206,10 +210,10 @@ How `/watch` handles Telegram rate limits:
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | (required) | Bot token from `@BotFather` |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | (empty) | Comma-separated numeric Telegram chat IDs allowed to use the bot |
-| `SAY_PROGRAMS` | `claude` (`claude,agy` in `.env.example`) | Comma-separated harness program names `/say` can type into without `/unlock` |
+| `SAY_PROGRAMS` | `claude` (`claude,agy` in `.env.example`) | Comma-separated harness program names allowed to receive input without `/unlock` |
 | `UNLOCK_MINUTES` | `10` | Duration of one `/unlock` in minutes (`1` to `120`) |
 | `TOTP_SECRET` | (empty) | Base32 TOTP secret (at least 16 chars) for `/unlock` MFA |
-| `WATCH_TOPIC_ID` | `0` (main chat) | Telegram topic ID where `/watch` displays its live screen |
+| `WATCH_TOPIC_ID` | `0` (auto/main chat) | Optional fallback topic ID when dynamic topic creation is unavailable |
 
 ## Verification and troubleshooting
 
@@ -230,7 +234,7 @@ Common issues:
 
 - **`tmux error: no server running`**: No `tmux` session exists yet under your user account. Start one with `tmux new -s work`.
 - **Bot ignores messages**: Check `journalctl --user -u remote-cli-harness.service -n 30` for `Blocked unauthorized chat_id=...` and add that ID to `TELEGRAM_ALLOWED_CHAT_IDS`.
-- **`/say` refused with unlock message**: The active pane is running a program not in `SAY_PROGRAMS` (for example `bash`). Either add the program to `SAY_PROGRAMS` or send `/unlock <6-digit-code>`.
+- **Input refused with unlock message**: The active pane is running a program not in `SAY_PROGRAMS` (for example `bash`). Either add the program to `SAY_PROGRAMS` or send `/unlock <6-digit-code>`.
 
 ## Related
 

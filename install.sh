@@ -131,7 +131,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
       set_env_var "$ENV_FILE" "TELEGRAM_ALLOWED_CHAT_IDS" "$INPUT_CHATS"
     fi
 
-    read -r -p "Harness programs /say can type into without /unlock [claude,agy]: " INPUT_PROGS
+    read -r -p "Harness programs allowed without /unlock [claude,agy]: " INPUT_PROGS
     if [[ -n "$INPUT_PROGS" ]]; then
       set_env_var "$ENV_FILE" "SAY_PROGRAMS" "$INPUT_PROGS"
     fi
@@ -145,7 +145,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
       fi
     fi
 
-    read -r -p "Watch Topic ID for /watch (optional, leave empty for main chat): " INPUT_TOPIC
+    read -r -p "Fallback Topic ID for /attach (optional, leave empty for auto/main chat): " INPUT_TOPIC
     if [[ -n "$INPUT_TOPIC" ]]; then
       set_env_var "$ENV_FILE" "WATCH_TOPIC_ID" "$INPUT_TOPIC"
     fi
@@ -223,4 +223,4 @@ STEP=$((STEP + 1))
 echo "  $STEP. If TELEGRAM_ALLOWED_CHAT_IDS is empty, message /whoami to your bot on Telegram,"
 echo "     add the printed Chat ID to $ENV_FILE, and restart."
 STEP=$((STEP + 1))
-echo "  $STEP. Start a tmux session (for example: tmux new -s dev) and send /ls in Telegram."
+echo "  $STEP. Start a tmux session (for example: tmux new -s dev) and send /sessions in Telegram."

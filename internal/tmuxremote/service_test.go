@@ -7,22 +7,29 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // refusingTelegram fails every call: nothing in these tests may reach Telegram.
 type refusingTelegram struct{}
 
-func (refusingTelegram) Send(context.Context, int64, int64, string) (int64, error) {
+func (refusingTelegram) Send(context.Context, int64, int64, string, [][]Button) (int64, error) {
 	return 0, errors.New("test must not send to Telegram")
 }
 
-func (refusingTelegram) Edit(context.Context, int64, int64, string) error {
+func (refusingTelegram) Edit(context.Context, int64, int64, string, [][]Button) error {
 	return errors.New("test must not edit on Telegram")
 }
 
 func (refusingTelegram) Delete(context.Context, int64, int64) error {
 	return errors.New("test must not delete on Telegram")
+}
+
+func (refusingTelegram) CreateTopic(context.Context, int64, string) (int64, error) {
+	return 0, errors.New("test must not create topic on Telegram")
+}
+
+func (refusingTelegram) DeleteTopic(context.Context, int64, int64) error {
+	return errors.New("test must not delete topic on Telegram")
 }
 
 func TestNewValidatesConfig(t *testing.T) {
@@ -62,53 +69,66 @@ func TestHandleClaimsOnlyItsOwnCommands(t *testing.T) {
 	ctx := context.Background()
 
 	// Text that is not a command of this package must fall through to the host.
-	for _, text := range []string{"archive เมลโปรโมชัน", "/brief", "/status", "/logs", "/stopx", "/sayx a440 hi"} {
-		if reply, handled := s.Handle(ctx, Message{ChatID: 1, Text: text}); handled || reply != "" {
-			t.Fatalf("%q: must not be claimed, got %q %v", text, reply, handled)
+	for _, text := range []string{"archive promo emails", "/brief", "/status", "/logs", "/detachx", "/sendx a440 hi"} {
+		if reply, handled := s.Handle(ctx, Message{ChatID: 1, Text: text}); handled || reply.Text != "" {
+			t.Fatalf("%q: must not be claimed, got %q %v", text, reply.Text, handled)
 		}
 	}
 	if len(ran) != 0 {
 		t.Fatalf("unclaimed text ran tmux: %v", ran)
 	}
 
-	for _, text := range []string{"/ls", "/tail", "/tail x", "/watch", "/watch x", "/stop", "/say", "/say x hi", "/unlock", "/unlock 123456", "/lock"} {
+	for _, text := range []string{"/sessions", "/ls", "/peek", "/peek x", "/attach", "/attach x", "/detach", "/close", "/active", "/send", "/send x hi", "/unlock", "/unlock 123456", "/lock"} {
 		reply, handled := s.Handle(ctx, Message{ChatID: 1, Text: text})
-		if !handled || reply == "" {
-			t.Fatalf("%q: must be claimed with a reply, got %q %v", text, reply, handled)
+		if !handled || reply.Text == "" {
+			t.Fatalf("%q: must be claimed with a reply, got %q %v", text, reply.Text, handled)
 		}
 	}
-	if strings.Contains(s.Help(), "monitor") {
-		t.Fatalf("help must not mention a topic when none is set: %q", s.Help())
-	}
-	if !strings.Contains(s.Help(), "agy, claude") || !strings.Contains(s.Help(), "/watch <session>") {
+	if !strings.Contains(s.Help(), "agy, claude") || !strings.Contains(s.Help(), "/attach <session>") {
 		t.Fatalf("help: %q", s.Help())
 	}
 }
 
-func TestHelpPointsToTheStreamTopic(t *testing.T) {
-	s, err := New(Config{StreamTopicID: 20978}, refusingTelegram{})
+func TestSessionsCardListsAttachButtons(t *testing.T) {
+	s, err := New(Config{}, refusingTelegram{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s.Help(), "จะเข้า session ที่ดูอยู่") {
-		t.Fatalf("help: %q", s.Help())
+	s.Tmux = func(_ context.Context, argv ...string) (string, error) {
+		return "api\tclaude\t/srv/api\nweb\tagy\t/srv/web\n", nil
+	}
+	reply, handled := s.Handle(context.Background(), Message{ChatID: 1, Text: "/sessions"})
+	if !handled || !strings.Contains(reply.Text, "api | claude") || len(reply.Buttons) < 2 {
+		t.Fatalf("unexpected sessions card: %+v", reply)
+	}
+	if reply.Buttons[0][0].Data != "attach:api" || reply.Buttons[0][1].Data != "attach:web" {
+		t.Fatalf("unexpected attach buttons: %+v", reply.Buttons)
 	}
 }
 
-// topicTelegram keeps a watch alive and records what it was asked to delete.
-// topicTelegram keeps a watch alive and records what it is asked to do.
+// topicTelegram simulates Telegram topics, messages, and deletions in memory.
 type topicTelegram struct {
-	mu      sync.Mutex
-	deleted []int64
-	edits   chan string
+	mu            sync.Mutex
+	nextMsgID     int64
+	nextTopicID   int64
+	allowTopics   bool
+	deleted       []int64
+	deletedTopics []int64
+	createdTopics map[int64]string
+	edits         chan string
 }
 
-func (tg *topicTelegram) Send(context.Context, int64, int64, string) (int64, error) {
-	return 7, nil
+func (tg *topicTelegram) Send(_ context.Context, _, _ int64, _ string, _ [][]Button) (int64, error) {
+	tg.mu.Lock()
+	defer tg.mu.Unlock()
+	tg.nextMsgID++
+	return 100 + tg.nextMsgID, nil
 }
 
-func (tg *topicTelegram) Edit(_ context.Context, _, _ int64, text string) error {
-	tg.edits <- text
+func (tg *topicTelegram) Edit(_ context.Context, _, _ int64, text string, _ [][]Button) error {
+	if tg.edits != nil {
+		tg.edits <- text
+	}
 	return nil
 }
 
@@ -119,33 +139,56 @@ func (tg *topicTelegram) Delete(_ context.Context, _, id int64) error {
 	return nil
 }
 
+func (tg *topicTelegram) CreateTopic(_ context.Context, _ int64, name string) (int64, error) {
+	tg.mu.Lock()
+	defer tg.mu.Unlock()
+	if !tg.allowTopics {
+		return 0, errors.New("topics not enabled")
+	}
+	tg.nextTopicID++
+	id := 500 + tg.nextTopicID
+	if tg.createdTopics == nil {
+		tg.createdTopics = map[int64]string{}
+	}
+	tg.createdTopics[id] = name
+	return id, nil
+}
+
+func (tg *topicTelegram) DeleteTopic(_ context.Context, _, topicID int64) error {
+	tg.mu.Lock()
+	defer tg.mu.Unlock()
+	tg.deletedTopics = append(tg.deletedTopics, topicID)
+	return nil
+}
+
 func (tg *topicTelegram) deletedSoFar() string {
 	tg.mu.Lock()
 	defer tg.mu.Unlock()
 	return fmt.Sprint(tg.deleted)
 }
 
-func TestBoundTopicTypesIntoItsSession(t *testing.T) {
+func TestAttachedTopicTypesDirectlyAndClearsOnDetachAndClose(t *testing.T) {
 	base, _ := fakeTmux("claude")
 	var mu sync.Mutex
 	var calls [][]string
-	tg := &topicTelegram{edits: make(chan string, 64)}
+	tg := &topicTelegram{allowTopics: true, edits: make(chan string, 64)}
 	s := &Service{
-		agents: map[string]bool{"claude": true}, cfg: Config{UnlockMinutes: 10},
+		agents: map[string]bool{"claude": true},
+		cfg:    Config{UnlockMinutes: 10},
 		Tmux: func(ctx context.Context, argv ...string) (string, error) {
 			mu.Lock()
 			calls = append(calls, argv)
 			mu.Unlock()
 			if argv[0] == "capture-pane" {
-				return "", nil
+				return "ready", nil
 			}
 			return base(ctx, argv...)
 		},
 		unlock:  &unlockState{},
 		watcher: &watcher{},
+		bound:   map[int64]string{},
 		tg:      tg,
 	}
-	// The watch loop records tmux calls too, so reads take the lock and start from zero.
 	typedSince := func() (out []string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -157,66 +200,75 @@ func TestBoundTopicTypesIntoItsSession(t *testing.T) {
 		calls = nil
 		return out
 	}
+
 	ctx := context.Background()
-	in := func(topic, id int64, text string) (string, bool) {
+	t.Cleanup(func() {
+		for _, e := range s.watcher.stopAll(false) {
+			waitDone(e)
+		}
+	})
+	in := func(topic, id int64, text string) (Reply, bool) {
 		return s.Handle(ctx, Message{ChatID: 1, TopicID: topic, ID: id, Text: text})
 	}
-	if reply, handled := in(20978, 55, "/watch hermes"); !handled || reply != "" {
-		t.Fatalf("/watch: got %q %v", reply, handled)
+
+	// Attaching two sessions from the main chat creates two dedicated topics concurrently.
+	r1, ok := in(0, 10, "/attach api")
+	if !ok || !strings.Contains(r1.Text, "Attached to api") {
+		t.Fatalf("/attach api: got %+v %v", r1, ok)
+	}
+	r2, ok := in(0, 11, "/attach web")
+	if !ok || !strings.Contains(r2.Text, "Attached to web") {
+		t.Fatalf("/attach web: got %+v %v", r2, ok)
+	}
+	if s.ActiveCount() != 2 {
+		t.Fatalf("want 2 concurrent attached sessions, got %d", s.ActiveCount())
 	}
 
-	// Plain text and a session-less /say in the topic on air both go to hermes.
-	// Nothing is echoed back and the typed messages are deleted, so the screen
-	// stays the last message.
-	for _, c := range []struct {
-		id         int64
+	// Topic 501 belongs to api; topic 502 belongs to web.
+	// Plain text, //slash commands, and session-less /send route directly without naming the session.
+	for _, tc := range []struct {
+		topic, id  int64
 		text, want string
 	}{
-		{56, "สวัสดี", "สวัสดี"}, {57, "/say ลองใหม่", "ลองใหม่"}, {58, "/say notion คำสั่งเดิม", "คำสั่งเดิม"},
+		{501, 20, "run tests", "run tests"},
+		{501, 21, "//compact", "/compact"},
+		{502, 22, "/send retry", "retry"},
+		{502, 23, "/send other build prod", "build prod"},
 	} {
-		text, want := c.text, c.want
 		typedSince()
-		if reply, handled := in(20978, c.id, text); !handled || reply != "" {
-			t.Fatalf("%q: got %q %v", text, reply, handled)
+		if reply, handled := in(tc.topic, tc.id, tc.text); !handled || reply.Text != "" {
+			t.Fatalf("%q: got %+v %v", tc.text, reply, handled)
 		}
-		if got := typedSince(); len(got) != 1 || got[0] != want {
-			t.Fatalf("%q: typed %q, want %q", text, got, want)
+		if got := typedSince(); len(got) != 1 || got[0] != tc.want {
+			t.Fatalf("%q: typed %q, want %q", tc.text, got, tc.want)
 		}
-	}
-	if got := tg.deletedSoFar(); got != "[55 56 57 58]" {
-		t.Fatalf("typed messages must be deleted, got %s", got)
 	}
 
-	// Once the screen is off, typing still goes to the session but is kept and answered.
-	if reply, handled := in(20978, 59, "/stop"); !handled || !strings.HasPrefix(reply, "หยุดดู") {
-		t.Fatalf("/stop: got %q %v", reply, handled)
+	// /detach on topic 501 clears its stream message and unbinds topic 501 while keeping 502 live.
+	dr, ok := in(501, 23, "/detach")
+	if !ok || !strings.Contains(dr.Text, "Detached from api") {
+		t.Fatalf("/detach: got %+v %v", dr, ok)
 	}
-	if got := tg.deletedSoFar(); got != "[55 56 57 58]" {
-		t.Fatalf("/stop must end the deletion, got %s", got)
+	if s.ActiveCount() != 1 {
+		t.Fatalf("topic 502 must remain active after detaching 501, got %d", s.ActiveCount())
 	}
-	// The final edit is the last thing the watch does; no test may touch the
-	// package's timing variables while it still runs.
-	for last := ""; !strings.HasPrefix(last, "⏹"); {
-		select {
-		case last = <-tg.edits:
-		case <-time.After(2 * time.Second):
-			t.Fatal("the watch did not end after /stop")
-		}
-	}
-	if reply, handled := in(20978, 60, "สวัสดีอีกครั้ง"); !handled || !strings.HasPrefix(reply, "ส่งแล้ว") {
-		t.Fatalf("after /stop: got %q %v", reply, handled)
+	// After detach, plain text in topic 501 must fall through (no longer bound).
+	if reply, handled := in(501, 24, "hello"); handled || reply.Text != "" {
+		t.Fatalf("after /detach plain text must not be sent to tmux, got %+v %v", reply, handled)
 	}
 
-	// Outside the topic nothing changes: the host still gets these.
-	for _, text := range []string{"สวัสดี", "/brief"} {
-		if reply, handled := in(0, 61, text); handled || reply != "" {
-			t.Fatalf("main conversation %q: must fall through to the host, got %q %v", text, reply, handled)
-		}
+	// /close on topic 502 detaches, clears the screen, and deletes the forum topic.
+	cr, ok := in(502, 25, "/close")
+	if !ok || cr.Text != "" {
+		t.Fatalf("/close inside deleted topic must return empty reply, got %+v %v", cr, ok)
 	}
-	if reply, handled := in(20978, 62, "/brief"); handled || reply != "" {
-		t.Fatalf("a command of the host must stay with the host, got %q %v", reply, handled)
+	if s.ActiveCount() != 0 {
+		t.Fatalf("want 0 active streams after /close, got %d", s.ActiveCount())
 	}
-	if got := tg.deletedSoFar(); got != "[55 56 57 58]" {
-		t.Fatalf("got %s", got)
+	tg.mu.Lock()
+	deletedTopics := fmt.Sprint(tg.deletedTopics)
+	tg.mu.Unlock()
+	if deletedTopics != "[502]" {
+		t.Fatalf("expected topic 502 to be deleted, got %s", deletedTopics)
 	}
 }

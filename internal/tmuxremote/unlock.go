@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	unlockUsage    = "ใช้แบบนี้: /unlock <รหัส 6 หลักจาก authenticator>"
-	unlockWrong    = "รหัสไม่ถูกต้อง"
-	unlockNoSecret = "ยังไม่ได้ตั้งค่า TOTP_SECRET ใน .env"
+	unlockUsage    = "Usage: /unlock <6-digit authenticator code>"
+	unlockWrong    = "Invalid authenticator code."
+	unlockNoSecret = "TOTP_SECRET is not configured in .env."
+	unlockOK       = "Unlocked. Input to non-harness panes is temporarily allowed."
 )
 
 const (
@@ -24,19 +25,19 @@ const (
 	totpLockFor  = 10 * time.Minute
 )
 
-// unlockState gates /say into panes that are not agent programs (a plain shell
-// above all). The code is a TOTP value from the user's authenticator app, so a
-// stolen Telegram account alone cannot unlock.
+// unlockState gates input into panes that are not allowlisted harness programs
+// (such as a plain shell). The code is a TOTP value from the user's
+// authenticator app, so a compromised Telegram account alone cannot unlock.
 type unlockState struct {
 	mu     sync.Mutex
 	secret []byte
 
-	until       time.Time // typing into non-agent panes is allowed until this instant
+	until       time.Time // typing into non-harness panes is allowed until this instant
 	wrong       int       // consecutive wrong codes
 	lockedUntil time.Time // further attempts are refused until this instant
 }
 
-// authorize reports whether /say may type into a pane that runs prog.
+// authorize reports whether input may be sent to a pane running prog.
 func (u *unlockState) authorize(prog string, agents map[string]bool, now time.Time) (via string, ok bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -60,7 +61,7 @@ func (u *unlockState) tryUnlock(code string, now time.Time, minutes int) string 
 	case len(code) != 6 || strings.Trim(code, "0123456789") != "":
 		return unlockUsage
 	case now.Before(u.lockedUntil):
-		return fmt.Sprintf("พิมพ์รหัสผิดหลายครั้ง ลองใหม่ได้ใน %d นาที", int(totpLockFor.Minutes()))
+		return fmt.Sprintf("Too many invalid attempts. Try again in %d minutes.", int(totpLockFor.Minutes()))
 	}
 	// Accept the neighbouring steps so a phone with a slightly slow clock still works.
 	for step := -1; step <= 1; step++ {
@@ -84,8 +85,6 @@ func (u *unlockState) lock() {
 	u.until = time.Time{}
 }
 
-const unlockOK = "ปลดล็อกแล้ว พิมพ์ลง terminal ได้ตามเวลาที่ตั้งไว้"
-
 // totp returns the 6-digit RFC 6238 code (SHA1, 30 second steps) for secret at t.
 func totp(secret []byte, t time.Time) string {
 	var counter [8]byte
@@ -107,10 +106,10 @@ func parseTOTPSecret(v string) ([]byte, error) {
 	v = strings.TrimRight(v, "=")
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(v)
 	if err != nil {
-		return nil, fmt.Errorf("TOTP_SECRET ไม่ใช่ Base32 ที่อ่านได้: %w", err)
+		return nil, fmt.Errorf("TOTP_SECRET is not valid Base32: %w", err)
 	}
 	if len(key) < 10 {
-		return nil, fmt.Errorf("TOTP_SECRET สั้นเกินไป (ต้องยาวอย่างน้อย 16 ตัวอักษร)")
+		return nil, fmt.Errorf("TOTP_SECRET is too short (must be at least 16 Base32 characters)")
 	}
 	return key, nil
 }

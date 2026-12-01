@@ -16,16 +16,24 @@ var _ tmuxremote.Telegram = (*App)(nil)
 // refusingTelegram fails every call: nothing in these tests may reach Telegram.
 type refusingTelegram struct{}
 
-func (refusingTelegram) Send(context.Context, int64, int64, string) (int64, error) {
+func (refusingTelegram) Send(context.Context, int64, int64, string, [][]tmuxremote.Button) (int64, error) {
 	return 0, errors.New("test must not send to Telegram")
 }
 
-func (refusingTelegram) Edit(context.Context, int64, int64, string) error {
+func (refusingTelegram) Edit(context.Context, int64, int64, string, [][]tmuxremote.Button) error {
 	return errors.New("test must not edit on Telegram")
 }
 
 func (refusingTelegram) Delete(context.Context, int64, int64) error {
 	return errors.New("test must not delete on Telegram")
+}
+
+func (refusingTelegram) CreateTopic(context.Context, int64, string) (int64, error) {
+	return 0, errors.New("test must not create topic on Telegram")
+}
+
+func (refusingTelegram) DeleteTopic(context.Context, int64, int64) error {
+	return errors.New("test must not delete topic on Telegram")
 }
 
 func TestRemoteRouting(t *testing.T) {
@@ -41,16 +49,16 @@ func TestRemoteRouting(t *testing.T) {
 	ctx := context.Background()
 
 	for _, text := range []string{"hello", "/status", "/help"} {
-		if reply, handled := remote.Handle(ctx, tmuxremote.Message{ChatID: 1, Text: text}); handled || reply != "" {
-			t.Fatalf("%q: must not be handled by tmuxremote, got %q %v", text, reply, handled)
+		if reply, handled := remote.Handle(ctx, tmuxremote.Message{ChatID: 1, Text: text}); handled || reply.Text != "" {
+			t.Fatalf("%q: must not be handled by tmuxremote, got %q %v", text, reply.Text, handled)
 		}
 	}
 	if len(ran) != 0 {
 		t.Fatalf("non-tmux message ran tmux: %v", ran)
 	}
-	reply, handled := remote.Handle(ctx, tmuxremote.Message{ChatID: 1, Text: "/say nope hi"})
-	if !handled || !strings.Contains(reply, "can't find session") {
-		t.Fatalf("/say: got %q %v", reply, handled)
+	reply, handled := remote.Handle(ctx, tmuxremote.Message{ChatID: 1, Text: "/send nope hi"})
+	if !handled || !strings.Contains(reply.Text, "can't find session") {
+		t.Fatalf("/send: got %q %v", reply.Text, handled)
 	}
 }
 
@@ -65,7 +73,7 @@ func TestParseList(t *testing.T) {
 
 func TestRepliesFollowTheTopicOfTheMessage(t *testing.T) {
 	var msg tgMessage
-	if err := json.Unmarshal([]byte(`{"message_id":1,"chat":{"id":5},"text":"/say dev hi","message_thread_id":20978}`), &msg); err != nil || msg.MessageThreadID != 20978 {
+	if err := json.Unmarshal([]byte(`{"message_id":1,"chat":{"id":5},"text":"/send dev hi","message_thread_id":20978}`), &msg); err != nil || msg.MessageThreadID != 20978 {
 		t.Fatalf("thread of an incoming message: %d %v", msg.MessageThreadID, err)
 	}
 	if got := replyTopic(withReplyTopic(context.Background(), 20978)); got != 20978 {
@@ -84,6 +92,32 @@ func TestWhoamiReply(t *testing.T) {
 	gotTopic := whoamiReply(12345, 999, false)
 	if !strings.Contains(gotTopic, "Chat ID: 12345") || !strings.Contains(gotTopic, "WATCH_TOPIC_ID=999") {
 		t.Fatalf("unexpected topic reply: %q", gotTopic)
+	}
+}
+
+func TestStripBotMention(t *testing.T) {
+	if got := stripBotMention("/sessions@my_bot"); got != "/sessions" {
+		t.Fatalf("got %q", got)
+	}
+	if got := stripBotMention("/attach@my_bot dev"); got != "/attach dev" {
+		t.Fatalf("got %q", got)
+	}
+	if got := stripBotMention("hello@world"); got != "hello@world" {
+		t.Fatalf("non-command must stay intact, got %q", got)
+	}
+}
+
+func TestBotCommandsAndInlineMarkup(t *testing.T) {
+	cmds := botCommands()
+	if len(cmds) < 8 {
+		t.Fatalf("expected standard tmux commands, got %d", len(cmds))
+	}
+	markup := inlineKeyboardMarkup([][]tmuxremote.Button{{{Text: "Sessions", Data: "cmd:sessions"}}})
+	if markup == nil {
+		t.Fatal("expected inline keyboard markup")
+	}
+	if inlineKeyboardMarkup(nil) != nil {
+		t.Fatal("empty buttons must produce nil markup")
 	}
 }
 

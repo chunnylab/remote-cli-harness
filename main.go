@@ -78,7 +78,7 @@ func loadConfig() *Config {
 		WatchTopicID:   envInt64("WATCH_TOPIC_ID"),
 	}
 	if v := strings.TrimSpace(os.Getenv("WATCH_TOPIC_ID")); v != "" && cfg.WatchTopicID == 0 {
-		log.Printf("WATCH_TOPIC_ID=%q is not a number: /watch will show in the main conversation", v)
+		log.Printf("WATCH_TOPIC_ID=%q is not a number: /attach will fall back to the current chat", v)
 	}
 	if v := strings.TrimSpace(os.Getenv("TELEGRAM_ALLOWED_CHAT_IDS")); v != "" {
 		for _, part := range strings.Split(v, ",") {
@@ -146,7 +146,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Printf("remote-cli-harness started (allowed_chats=%d, say_programs=%v, watch_topic=%d)",
+	if err := app.registerBotCommands(ctx); err != nil {
+		log.Printf("setMyCommands warning: %v", err)
+	}
+
+	log.Printf("remote-cli-harness started (allowed_chats=%d, say_programs=%v, fallback_topic=%d)",
 		len(cfg.AllowedChatIDs), cfg.SayPrograms, cfg.WatchTopicID)
 
 	app.runTelegramLoop(ctx)
@@ -161,8 +165,9 @@ type tgUpdateResponse struct {
 }
 
 type tgUpdate struct {
-	UpdateID int64      `json:"update_id"`
-	Message  *tgMessage `json:"message"`
+	UpdateID      int64            `json:"update_id"`
+	Message       *tgMessage       `json:"message"`
+	CallbackQuery *tgCallbackQuery `json:"callback_query"`
 }
 
 type tgMessage struct {
@@ -172,8 +177,67 @@ type tgMessage struct {
 	Text            string `json:"text"`
 }
 
+type tgCallbackQuery struct {
+	ID      string     `json:"id"`
+	Message *tgMessage `json:"message"`
+	Data    string     `json:"data"`
+}
+
 type tgChat struct {
 	ID int64 `json:"id"`
+}
+
+type tgBotCommand struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+func botCommands() []tgBotCommand {
+	return []tgBotCommand{
+		{Command: "sessions", Description: "List tmux sessions and attach with one tap"},
+		{Command: "attach", Description: "Attach live view to a tmux session"},
+		{Command: "detach", Description: "Detach and clear the live screen"},
+		{Command: "close", Description: "Detach and delete the session topic"},
+		{Command: "active", Description: "Show all currently attached sessions"},
+		{Command: "peek", Description: "Capture recent lines without attaching"},
+		{Command: "send", Description: "Send one line of input to a session"},
+		{Command: "unlock", Description: "Unlock shell input with a 6-digit TOTP code"},
+		{Command: "lock", Description: "Re-lock shell input immediately"},
+		{Command: "status", Description: "Show uptime, memory, and harnesses"},
+		{Command: "whoami", Description: "Show current Chat ID and Topic ID"},
+		{Command: "help", Description: "Show commands and quick actions"},
+	}
+}
+
+func (a *App) registerBotCommands(ctx context.Context) error {
+	_, err := a.tgAPI(ctx, "setMyCommands", map[string]any{
+		"commands": botCommands(),
+	})
+	return err
+}
+
+func inlineKeyboardMarkup(buttons [][]tmuxremote.Button) map[string]any {
+	if len(buttons) == 0 {
+		return nil
+	}
+	rows := make([][]map[string]string, 0, len(buttons))
+	for _, row := range buttons {
+		if len(row) == 0 {
+			continue
+		}
+		tgRow := make([]map[string]string, 0, len(row))
+		for _, btn := range row {
+			tgRow = append(tgRow, map[string]string{
+				"text":          btn.Text,
+				"callback_data": btn.Data,
+			})
+		}
+		rows = append(rows, tgRow)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return map[string]any{"inline_keyboard": rows}
 }
 
 func (a *App) tgAPI(ctx context.Context, method string, payload any) ([]byte, error) {
@@ -211,11 +275,14 @@ func (a *App) tgAPI(ctx context.Context, method string, payload any) ([]byte, er
 	return data, nil
 }
 
-// Send, Edit, and Delete satisfy tmuxremote.Telegram for live /watch streaming.
-func (a *App) Send(ctx context.Context, chatID, threadID int64, text string) (int64, error) {
+// Send, Edit, Delete, CreateTopic, and DeleteTopic satisfy tmuxremote.Telegram.
+func (a *App) Send(ctx context.Context, chatID, threadID int64, text string, buttons [][]tmuxremote.Button) (int64, error) {
 	payload := map[string]any{"chat_id": chatID, "text": text}
 	if threadID != 0 {
 		payload["message_thread_id"] = threadID
+	}
+	if markup := inlineKeyboardMarkup(buttons); markup != nil {
+		payload["reply_markup"] = markup
 	}
 	data, err := a.tgAPI(ctx, "sendMessage", payload)
 	if err != nil {
@@ -232,12 +299,16 @@ func (a *App) Send(ctx context.Context, chatID, threadID int64, text string) (in
 	return resp.Result.MessageID, nil
 }
 
-func (a *App) Edit(ctx context.Context, chatID, messageID int64, text string) error {
-	_, err := a.tgAPI(ctx, "editMessageText", map[string]any{
+func (a *App) Edit(ctx context.Context, chatID, messageID int64, text string, buttons [][]tmuxremote.Button) error {
+	payload := map[string]any{
 		"chat_id":    chatID,
 		"message_id": messageID,
 		"text":       text,
-	})
+	}
+	if markup := inlineKeyboardMarkup(buttons); markup != nil {
+		payload["reply_markup"] = markup
+	}
+	_, err := a.tgAPI(ctx, "editMessageText", payload)
 	return err
 }
 
@@ -249,15 +320,67 @@ func (a *App) Delete(ctx context.Context, chatID, messageID int64) error {
 	return err
 }
 
-func (a *App) sendMessage(ctx context.Context, chatID int64, text string) error {
+func (a *App) CreateTopic(ctx context.Context, chatID int64, name string) (int64, error) {
+	data, err := a.tgAPI(ctx, "createForumTopic", map[string]any{
+		"chat_id": chatID,
+		"name":    name,
+	})
+	if err != nil {
+		return 0, err
+	}
+	var resp struct {
+		Result struct {
+			MessageThreadID int64 `json:"message_thread_id"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return 0, err
+	}
+	return resp.Result.MessageThreadID, nil
+}
+
+func (a *App) DeleteTopic(ctx context.Context, chatID, topicID int64) error {
+	_, err := a.tgAPI(ctx, "deleteForumTopic", map[string]any{
+		"chat_id":           chatID,
+		"message_thread_id": topicID,
+	})
+	return err
+}
+
+func (a *App) answerCallback(ctx context.Context, callbackID, text string) {
+	if callbackID == "" {
+		return
+	}
+	payload := map[string]any{"callback_query_id": callbackID}
+	if text != "" {
+		if r := []rune(text); len(r) > 180 {
+			text = string(r[:180])
+		}
+		payload["text"] = text
+	}
+	if _, err := a.tgAPI(ctx, "answerCallbackQuery", payload); err != nil {
+		log.Printf("answerCallbackQuery error: %v", err)
+	}
+}
+
+func (a *App) sendReply(ctx context.Context, chatID int64, reply tmuxremote.Reply) error {
+	if reply.Text == "" {
+		return nil
+	}
+	chunks := splitChunks(reply.Text, 4000)
 	var firstErr error
-	for _, chunk := range splitChunks(text, 4000) {
+	for i, chunk := range chunks {
 		payload := map[string]any{
 			"chat_id": chatID,
 			"text":    chunk,
 		}
 		if topic := replyTopic(ctx); topic != 0 {
 			payload["message_thread_id"] = topic
+		}
+		if i == len(chunks)-1 {
+			if markup := inlineKeyboardMarkup(reply.Buttons); markup != nil {
+				payload["reply_markup"] = markup
+			}
 		}
 		if _, err := a.tgAPI(ctx, "sendMessage", payload); err != nil {
 			log.Printf("sendMessage error: %v", err)
@@ -295,7 +418,7 @@ func (a *App) runTelegramLoop(ctx context.Context) {
 		data, err := a.tgAPI(ctx, "getUpdates", map[string]any{
 			"offset":          offset,
 			"timeout":         30,
-			"allowed_updates": []string{"message"},
+			"allowed_updates": []string{"message", "callback_query"},
 		})
 		if err != nil {
 			if ctx.Err() != nil {
@@ -317,7 +440,10 @@ func (a *App) runTelegramLoop(ctx context.Context) {
 			if upd.UpdateID >= offset {
 				offset = upd.UpdateID + 1
 			}
-			if upd.Message != nil && strings.TrimSpace(upd.Message.Text) != "" {
+			switch {
+			case upd.CallbackQuery != nil:
+				a.onCallbackQuery(ctx, upd.CallbackQuery)
+			case upd.Message != nil && strings.TrimSpace(upd.Message.Text) != "":
 				a.onTelegramMessage(ctx, upd.Message)
 			}
 		}
@@ -349,7 +475,7 @@ func whoamiReply(chatID, topicID int64, bootstrap bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Chat ID: %d", chatID)
 	if topicID != 0 {
-		fmt.Fprintf(&b, "\nTopic ID: %d (set WATCH_TOPIC_ID=%d to stream /watch here)", topicID, topicID)
+		fmt.Fprintf(&b, "\nTopic ID: %d (optional fallback: WATCH_TOPIC_ID=%d)", topicID, topicID)
 	}
 	if bootstrap {
 		fmt.Fprintf(&b, "\n\nAdd TELEGRAM_ALLOWED_CHAT_IDS=%d to ~/.config/remote-cli-harness/.env and restart remote-cli-harness.", chatID)
@@ -357,21 +483,117 @@ func whoamiReply(chatID, topicID int64, bootstrap bool) string {
 	return b.String()
 }
 
+func stripBotMention(text string) string {
+	cmd, rest, hasRest := strings.Cut(strings.TrimSpace(text), " ")
+	if strings.HasPrefix(cmd, "/") {
+		if base, _, ok := strings.Cut(cmd, "@"); ok {
+			cmd = base
+		}
+	}
+	if hasRest {
+		return cmd + " " + rest
+	}
+	return cmd
+}
+
+func (a *App) statusReply() tmuxremote.Reply {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	totpState := "disabled"
+	if a.cfg.TOTPSecret != "" {
+		totpState = "enabled"
+	}
+	return tmuxremote.Reply{
+		Text: fmt.Sprintf(
+			"remote-cli-harness status\n- Uptime: %s\n- Heap: %.1f MB\n- Active attached streams: %d\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Fallback topic (WATCH_TOPIC_ID): %d",
+			time.Since(a.startTime).Round(time.Second),
+			float64(m.Alloc)/1024/1024,
+			a.remote.ActiveCount(),
+			strings.Join(a.cfg.SayPrograms, ", "),
+			totpState,
+			a.cfg.WatchTopicID,
+		),
+		Buttons: [][]tmuxremote.Button{
+			{
+				{Text: "Sessions", Data: "cmd:sessions"},
+				{Text: "Active Streams", Data: "cmd:active"},
+			},
+		},
+	}
+}
+
+func (a *App) welcomeCard() tmuxremote.Reply {
+	return tmuxremote.Reply{
+		Text: "remote-cli-harness\nControl local tmux sessions directly from Telegram.\n\n" +
+			a.remote.Help() +
+			"\n\nBot commands:\n" +
+			"/status - Show uptime, memory, active streams, and harnesses\n" +
+			"/whoami - Show current Chat ID and Topic ID\n" +
+			"/help - Show this command card",
+		Buttons: [][]tmuxremote.Button{
+			{
+				{Text: "Sessions", Data: "cmd:sessions"},
+				{Text: "Active Streams", Data: "cmd:active"},
+			},
+			{
+				{Text: "Status", Data: "cmd:status"},
+				{Text: "Help", Data: "cmd:help"},
+			},
+		},
+	}
+}
+
+func (a *App) onCallbackQuery(ctx context.Context, cq *tgCallbackQuery) {
+	if cq.Message == nil {
+		a.answerCallback(ctx, cq.ID, "")
+		return
+	}
+	chatID := cq.Message.Chat.ID
+	if !a.isAllowed(chatID) {
+		log.Printf("Blocked unauthorized callback chat_id=%d", chatID)
+		a.answerCallback(ctx, cq.ID, "Unauthorized")
+		return
+	}
+	ctx = withReplyTopic(ctx, cq.Message.MessageThreadID)
+
+	if cq.Data == "cmd:status" {
+		a.answerCallback(ctx, cq.ID, "Status")
+		_ = a.sendReply(ctx, chatID, a.statusReply())
+		return
+	}
+
+	reply, toast, handled := a.remote.HandleCallback(ctx, tmuxremote.Callback{
+		ChatID:    chatID,
+		TopicID:   cq.Message.MessageThreadID,
+		MessageID: cq.Message.MessageID,
+		Data:      cq.Data,
+	})
+	if handled {
+		a.answerCallback(ctx, cq.ID, toast)
+		if reply.Text != "" {
+			_ = a.sendReply(ctx, chatID, reply)
+		}
+		return
+	}
+	a.answerCallback(ctx, cq.ID, "")
+}
+
 func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 	ctx = withReplyTopic(ctx, msg.MessageThreadID)
 	chatID := msg.Chat.ID
 	text := strings.TrimSpace(msg.Text)
+	norm := stripBotMention(text)
 
-	if len(a.cfg.AllowedChatIDs) == 0 && text == "/whoami" {
-		_ = a.sendMessage(ctx, chatID, whoamiReply(chatID, msg.MessageThreadID, true))
+	if len(a.cfg.AllowedChatIDs) == 0 && norm == "/whoami" {
+		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{Text: whoamiReply(chatID, msg.MessageThreadID, true)})
 		return
 	}
 	if !a.isAllowed(chatID) {
 		log.Printf("Blocked unauthorized chat_id=%d", chatID)
 		return
 	}
-	if text == "/whoami" {
-		_ = a.sendMessage(ctx, chatID, whoamiReply(chatID, msg.MessageThreadID, false))
+	if norm == "/whoami" {
+		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{Text: whoamiReply(chatID, msg.MessageThreadID, false)})
 		return
 	}
 
@@ -381,35 +603,26 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 		ID:      msg.MessageID,
 		Text:    text,
 	}); handled {
-		if reply != "" {
-			_ = a.sendMessage(ctx, chatID, reply)
+		if reply.Text != "" {
+			_ = a.sendReply(ctx, chatID, reply)
 		}
 		return
 	}
 
-	switch text {
+	switch norm {
 	case "/help", "/start":
-		_ = a.sendMessage(ctx, chatID, a.remote.Help()+
-			"\n\nBot commands:\n"+
-			"/whoami - Show current Chat ID and Topic ID\n"+
-			"/status - Show uptime, memory usage, and configured harnesses\n"+
-			"/help - Show this help message")
+		_ = a.sendReply(ctx, chatID, a.welcomeCard())
 	case "/status":
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		totpState := "disabled"
-		if a.cfg.TOTPSecret != "" {
-			totpState = "enabled"
-		}
-		_ = a.sendMessage(ctx, chatID, fmt.Sprintf(
-			"remote-cli-harness status\n- Uptime: %s\n- Heap: %.1f MB\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Watch topic: %d",
-			time.Since(a.startTime).Round(time.Second),
-			float64(m.Alloc)/1024/1024,
-			strings.Join(a.cfg.SayPrograms, ", "),
-			totpState,
-			a.cfg.WatchTopicID,
-		))
+		_ = a.sendReply(ctx, chatID, a.statusReply())
 	default:
-		_ = a.sendMessage(ctx, chatID, "Unknown command. Send /ls to list tmux sessions, /watch <session> to follow a session, or /help for all commands.")
+		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{
+			Text: "Unknown command. Tap Sessions to pick a tmux session, or use /help for all commands.",
+			Buttons: [][]tmuxremote.Button{
+				{
+					{Text: "Sessions", Data: "cmd:sessions"},
+					{Text: "Help", Data: "cmd:help"},
+				},
+			},
+		})
 	}
 }

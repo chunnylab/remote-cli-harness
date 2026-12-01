@@ -19,20 +19,29 @@ func fastWatch(t *testing.T) {
 	watchEvery, watchGiveUp, watchSecond, watchHeartbeat = 2*time.Millisecond, 40*time.Millisecond, time.Millisecond, 20*time.Millisecond
 }
 
-// listTelegram records every send and edit in place of the Telegram API.
+// listTelegram records every send, edit, and delete in place of the Telegram API.
 type listTelegram struct{ ops *[]string }
 
-func (tg listTelegram) Send(_ context.Context, _, threadID int64, text string) (int64, error) {
+func (tg listTelegram) Send(_ context.Context, _, threadID int64, text string, _ [][]Button) (int64, error) {
 	*tg.ops = append(*tg.ops, fmt.Sprintf("send %d %s", threadID, text))
 	return 7, nil
 }
 
-func (tg listTelegram) Edit(_ context.Context, _, id int64, text string) error {
+func (tg listTelegram) Edit(_ context.Context, _, id int64, text string, _ [][]Button) error {
 	*tg.ops = append(*tg.ops, fmt.Sprintf("edit %d %s", id, text))
 	return nil
 }
 
-func (listTelegram) Delete(context.Context, int64, int64) error { return nil }
+func (tg listTelegram) Delete(_ context.Context, _, id int64) error {
+	*tg.ops = append(*tg.ops, fmt.Sprintf("delete %d", id))
+	return nil
+}
+
+func (listTelegram) CreateTopic(context.Context, int64, string) (int64, error) {
+	return 0, errors.New("no topics")
+}
+
+func (listTelegram) DeleteTopic(context.Context, int64, int64) error { return nil }
 
 // rateLimitedTelegram answers the first `left` edits with Telegram's 429 body.
 type rateLimitedTelegram struct {
@@ -40,12 +49,12 @@ type rateLimitedTelegram struct {
 	left int
 }
 
-func (tg *rateLimitedTelegram) Edit(ctx context.Context, _, id int64, text string) error {
+func (tg *rateLimitedTelegram) Edit(ctx context.Context, _, id int64, text string, buttons [][]Button) error {
 	if tg.left > 0 {
 		tg.left--
 		return errors.New(`telegram editMessageText HTTP 429: {"ok":false,"parameters":{"retry_after":3}}`)
 	}
-	return tg.listTelegram.Edit(ctx, 0, id, text)
+	return tg.listTelegram.Edit(ctx, 0, id, text, buttons)
 }
 
 func TestWatchRunsUntilStopped(t *testing.T) {
@@ -55,8 +64,10 @@ func TestWatchRunsUntilStopped(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &Service{
-		cfg: Config{StreamTopicID: 20978},
-		tg:  &rateLimitedTelegram{listTelegram{&ops}, 1},
+		cfg:     Config{StreamTopicID: 20978},
+		tg:      &rateLimitedTelegram{listTelegram{&ops}, 1},
+		watcher: &watcher{},
+		bound:   map[int64]string{},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
 			if argv[0] != "capture-pane" || argv[4] != "a440" {
 				t.Errorf("unexpected tmux call %v", argv)
@@ -65,13 +76,13 @@ func TestWatchRunsUntilStopped(t *testing.T) {
 			if len(screens) > 1 {
 				screens = screens[1:]
 			} else {
-				cancel() // stands in for /stop once the screen has settled on C
+				cancel()
 			}
 			return screen, nil
 		},
 	}
 
-	s.runWatch(ctx, 1, "a440")
+	s.runWatch(ctx, &streamEntry{chatID: 1, topicID: 20978, session: "a440"})
 
 	live, stopped := fmt.Sprintf(watchLiveHeader, "a440"), fmt.Sprintf(watchStoppedHeader, "a440")
 	want := []string{"send 20978 " + live + "A", "edit 7 " + live + "B", "edit 7 " + live + "C", "edit 7 " + stopped + "C"}
@@ -83,7 +94,6 @@ func TestWatchRunsUntilStopped(t *testing.T) {
 func TestWatchEditsOnContentNotAnimation(t *testing.T) {
 	fastWatch(t)
 	spin, blink := "\n✽ Gesticulating… (22s · ↓ 1.6k tokens)", "● Bash(ls)"
-	// The same moment a moment later: spinner glyph, timer and marker moved.
 	if a, b := quiet(spin+"\n"+blink), quiet("\n✻ Reticulating… (23s · ↓ 1.7k tokens · thought for 3s)\n  Bash(ls)"); a != b {
 		t.Fatalf("animation must not count as a change:\n%q\n%q", a, b)
 	}
@@ -91,8 +101,6 @@ func TestWatchEditsOnContentNotAnimation(t *testing.T) {
 		t.Fatal("new output must count as a change")
 	}
 
-	// anim differs from start in animation only. next arrives once the test has
-	// seen the heartbeat refresh of anim, so nothing depends on tick timing.
 	spin2, blink2 := "\n✻ Reticulating… (23s · ↓ 1.7k tokens)", "  Bash(ls)"
 	start := "start" + spin + "\n" + blink
 	anim := "start" + spin2 + "\n" + blink2
@@ -100,7 +108,9 @@ func TestWatchEditsOnContentNotAnimation(t *testing.T) {
 	var sent, moved atomic.Bool
 	ops := make(chan string, 16)
 	s := &Service{
-		tg: chanTelegram{ops},
+		tg:      chanTelegram{ops},
+		watcher: &watcher{},
+		bound:   map[int64]string{},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
 			switch {
 			case moved.Load():
@@ -114,7 +124,7 @@ func TestWatchEditsOnContentNotAnimation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
-	go func() { defer close(done); s.runWatch(ctx, 1, "a440") }()
+	go func() { defer close(done); s.runWatch(ctx, &streamEntry{chatID: 1, topicID: 0, session: "a440"}) }()
 
 	live, stopped := fmt.Sprintf(watchLiveHeader, "a440"), fmt.Sprintf(watchStoppedHeader, "a440")
 	nextOp := func(want string) {
@@ -130,7 +140,7 @@ func TestWatchEditsOnContentNotAnimation(t *testing.T) {
 	}
 	nextOp("send 0 " + live + start)
 	sent.Store(true)
-	nextOp("edit 7 " + live + anim) // heartbeat refresh, because nothing but animation moved
+	nextOp("edit 7 " + live + anim)
 	moved.Store(true)
 	nextOp("edit 7 " + live + next)
 	cancel()
@@ -138,28 +148,37 @@ func TestWatchEditsOnContentNotAnimation(t *testing.T) {
 	nextOp("edit 7 " + stopped + next)
 }
 
-// chanTelegram reports every send and edit on a channel.
+// chanTelegram reports every send, edit, and delete on a channel.
 type chanTelegram struct{ ops chan<- string }
 
-func (tg chanTelegram) Send(_ context.Context, _, threadID int64, text string) (int64, error) {
+func (tg chanTelegram) Send(_ context.Context, _, threadID int64, text string, _ [][]Button) (int64, error) {
 	tg.ops <- "send " + fmt.Sprint(threadID) + " " + text
 	return 7, nil
 }
 
-func (tg chanTelegram) Edit(_ context.Context, _, id int64, text string) error {
+func (tg chanTelegram) Edit(_ context.Context, _, id int64, text string, _ [][]Button) error {
 	tg.ops <- "edit " + fmt.Sprint(id) + " " + text
 	return nil
 }
 
-func (chanTelegram) Delete(context.Context, int64, int64) error { return nil }
+func (tg chanTelegram) Delete(_ context.Context, _, id int64) error {
+	tg.ops <- "delete " + fmt.Sprint(id)
+	return nil
+}
+
+func (chanTelegram) CreateTopic(context.Context, int64, string) (int64, error) {
+	return 0, errors.New("no topics")
+}
+
+func (chanTelegram) DeleteTopic(context.Context, int64, int64) error { return nil }
 
 func TestPace(t *testing.T) {
 	for _, tc := range []struct{ interval, since, want time.Duration }{
-		{2 * time.Second, 0, 3 * time.Second},                // just limited
-		{10 * time.Second, 0, 10 * time.Second},              // slowest
-		{5 * time.Second, 5 * time.Minute, 5 * time.Second},  // limited recently
-		{10 * time.Second, 31 * time.Minute, 6666666666},     // calm long enough to ease back
-		{2 * time.Second, 31 * time.Minute, 2 * time.Second}, // already at the base rate
+		{2 * time.Second, 0, 3 * time.Second},
+		{10 * time.Second, 0, 10 * time.Second},
+		{5 * time.Second, 5 * time.Minute, 5 * time.Second},
+		{10 * time.Second, 31 * time.Minute, 6666666666},
+		{2 * time.Second, 31 * time.Minute, 2 * time.Second},
 	} {
 		if got := pace(tc.interval, tc.since); got-tc.want > time.Millisecond || tc.want-got > time.Millisecond {
 			t.Fatalf("pace(%s, %s) = %s, want %s", tc.interval, tc.since, got, tc.want)
@@ -172,7 +191,9 @@ func TestWatchGivesUpOnlyAfterFailuresLast(t *testing.T) {
 	var ops []string
 	fails := 0
 	s := &Service{
-		tg: &rateLimitedTelegram{listTelegram{&ops}, 0},
+		tg:      &rateLimitedTelegram{listTelegram{&ops}, 0},
+		watcher: &watcher{},
+		bound:   map[int64]string{},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
 			if argv[4] == "a440" && fails > 0 {
 				fails++
@@ -183,86 +204,75 @@ func TestWatchGivesUpOnlyAfterFailuresLast(t *testing.T) {
 		},
 	}
 
-	s.runWatch(context.Background(), 1, "a440")
+	s.runWatch(context.Background(), &streamEntry{chatID: 1, topicID: 0, session: "a440"})
 
 	if len(ops) != 2 || !strings.HasPrefix(ops[1], "edit 7 "+fmt.Sprintf(watchStoppedHeader, "a440")) {
-		t.Fatalf("a dead session must still end with a stopped message, got %q", ops)
+		t.Fatalf("a dead session must still end with a detached message, got %q", ops)
 	}
 	if fails <= 6 {
 		t.Fatalf("a short outage must not end the watch, it stopped after %d failed ticks", fails)
 	}
 }
 
-// channelTelegram reports each edited text on a channel.
-type channelTelegram struct{ edits chan string }
-
-func (tg channelTelegram) Send(context.Context, int64, int64, string) (int64, error) {
-	return 7, nil
-}
-
-func (tg channelTelegram) Edit(_ context.Context, _, _ int64, text string) error {
-	tg.edits <- text
-	return nil
-}
-
-func (channelTelegram) Delete(context.Context, int64, int64) error { return nil }
-
-func TestWatchStopEndsTheStream(t *testing.T) {
+func TestWatchDetachDeletesLiveMessage(t *testing.T) {
 	fastWatch(t)
 	n := 0
-	edits := make(chan string, 64)
+	ops := make(chan string, 64)
 	s := &Service{
-		tg:      channelTelegram{edits},
+		tg:      chanTelegram{ops},
 		watcher: &watcher{},
+		bound:   map[int64]string{},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
 			n++
 			return fmt.Sprint(n), nil
 		},
 	}
-	done := make(chan struct{})
-	s.watcher.start(context.Background(), 0, func(ctx context.Context) {
-		defer close(done)
-		s.runWatch(ctx, 1, "a440")
-	})
+	if err := s.watcher.start(context.Background(), 1, 0, "a440", false, func(ctx context.Context, entry *streamEntry) {
+		s.runWatch(ctx, entry)
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	deadline := time.After(2 * time.Second)
-	var last string
-	for i := 0; i < 3; i++ { // two live edits, then the final one
+	for i := 0; i < 3; i++ {
 		select {
-		case last = <-edits:
+		case <-ops:
 		case <-deadline:
-			t.Fatal("watch did not edit the message")
+			t.Fatal("watch did not send/edit the message")
 		}
 	}
-	if !strings.HasPrefix(last, fmt.Sprintf(watchLiveHeader, "a440")) {
-		t.Fatalf("edits before /stop must be marked live, got %q", last)
-	}
 
-	s.watcher.stop()
-	<-done
-	select {
-	case last = <-edits:
-	case <-time.After(time.Second):
-		t.Fatal("the last edit must mark the message as stopped")
+	entry, ok := s.watcher.stopTopic(0, true)
+	if !ok {
+		t.Fatal("expected active stream on topic 0")
 	}
-	if !strings.HasPrefix(last, fmt.Sprintf(watchStoppedHeader, "a440")) {
-		t.Fatalf("got %q", last)
-	}
-	select {
-	case text := <-edits:
-		t.Fatalf("no edit may follow /stop, got %q", text)
-	case <-time.After(20 * time.Millisecond):
+	<-entry.done
+
+	foundDelete := false
+	for !foundDelete {
+		select {
+		case op := <-ops:
+			if op == "delete 7" {
+				foundDelete = true
+			}
+		case <-time.After(time.Second):
+			t.Fatal("detach must delete the live screen message")
+		}
 	}
 }
 
-func TestWatchRejectsBadSession(t *testing.T) {
-	s := &Service{Tmux: func(_ context.Context, argv ...string) (string, error) {
-		return "", fmt.Errorf("tmux error: can't find session: a4")
-	}}
-	if err := s.watch(context.Background(), 1, 0, "a440.x"); err == nil || !strings.Contains(err.Error(), "/watch <session>") {
+func TestAttachRejectsBadSession(t *testing.T) {
+	s := &Service{
+		watcher: &watcher{},
+		bound:   map[int64]string{},
+		Tmux: func(_ context.Context, argv ...string) (string, error) {
+			return "", fmt.Errorf("tmux error: can't find session: a4")
+		},
+	}
+	if _, err := s.attach(context.Background(), 1, 0, "a440.x"); err == nil || !strings.Contains(err.Error(), "/attach <session>") {
 		t.Fatalf("malformed name: got %v", err)
 	}
-	if err := s.watch(context.Background(), 1, 0, "a4"); err == nil || !strings.Contains(err.Error(), "can't find session") {
+	if _, err := s.attach(context.Background(), 1, 0, "a4"); err == nil || !strings.Contains(err.Error(), "can't find session") {
 		t.Fatalf("missing session: got %v", err)
 	}
 }

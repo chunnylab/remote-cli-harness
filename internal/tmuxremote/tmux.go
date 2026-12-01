@@ -15,10 +15,16 @@ import (
 // tmuxSessionRe rejects anything tmux could read as a target other than a session name.
 var tmuxSessionRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-func parseTail(arg string) (name string, lines int, err error) {
+type sessionInfo struct {
+	Name    string
+	Program string
+	Path    string
+}
+
+func parsePeek(arg string) (name string, lines int, err error) {
 	name, n, _ := strings.Cut(strings.TrimSpace(arg), " ")
 	if !tmuxSessionRe.MatchString(name) {
-		return "", 0, errors.New("ใช้แบบนี้: /tail <session> [จำนวนบรรทัด 1-300]")
+		return "", 0, errors.New("Usage: /peek <session> [lines 1-300]")
 	}
 	if lines, err = parseLines(n); err != nil {
 		return "", 0, err
@@ -33,36 +39,100 @@ func parseLines(n string) (int, error) {
 	}
 	v, err := strconv.Atoi(n)
 	if err != nil || v < 1 || v > 300 {
-		return 0, errors.New("จำนวนบรรทัดต้องเป็น 1-300")
+		return 0, errors.New("Line count must be between 1 and 300.")
 	}
 	return v, nil
 }
 
-func parseSay(arg string) (name, msg string, err error) {
+func parseSend(arg string) (name, msg string, err error) {
 	name, msg, _ = strings.Cut(strings.TrimSpace(arg), " ")
 	if !tmuxSessionRe.MatchString(name) || msg == "" {
-		return "", "", errors.New("ใช้แบบนี้: /say <session> <ข้อความ>")
+		return "", "", errors.New("Usage: /send <session> <text>")
 	}
 	// A raw newline submits early and splits one prompt into several.
 	msg = strings.Join(strings.Fields(msg), " ")
 	return name, msg, nil
 }
 
-func (s *Service) ls(ctx context.Context) string {
-	out, err := s.Tmux(ctx, "list-panes", "-a", "-F", "#{session_name} | #{pane_current_command} | #{pane_current_path}")
+func (s *Service) listSessions(ctx context.Context) ([]sessionInfo, string, error) {
+	out, err := s.Tmux(ctx, "list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}\t#{pane_current_path}")
 	if err != nil {
-		return err.Error()
+		return nil, "", err
 	}
-	return tidyPane(out, 3900)
+	var sessions []sessionInfo
+	seen := map[string]bool{}
+	var lines []string
+	for _, raw := range strings.Split(strings.TrimSpace(out), "\n") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		parts := strings.SplitN(raw, "\t", 3)
+		name := parts[0]
+		prog, path := "", ""
+		if len(parts) > 1 {
+			prog = parts[1]
+		}
+		if len(parts) > 2 {
+			path = parts[2]
+		}
+		lines = append(lines, fmt.Sprintf("%s | %s | %s", name, prog, path))
+		if tmuxSessionRe.MatchString(name) && !seen[name] {
+			seen[name] = true
+			sessions = append(sessions, sessionInfo{Name: name, Program: prog, Path: path})
+		}
+	}
+	return sessions, tidyPane(strings.Join(lines, "\n"), 3600), nil
 }
 
-func (s *Service) tail(ctx context.Context, arg string) string {
-	name, lines, err := parseTail(arg)
+func (s *Service) sessionsCard(ctx context.Context) Reply {
+	sessions, listing, err := s.listSessions(ctx)
+	if err != nil {
+		return Reply{
+			Text: err.Error(),
+			Buttons: [][]Button{
+				{{Text: "Refresh", Data: "cmd:sessions"}, {Text: "Help", Data: "cmd:help"}},
+			},
+		}
+	}
+	if len(sessions) == 0 {
+		return Reply{
+			Text: "No tmux sessions found.\nStart one on your host with: tmux new -s work",
+			Buttons: [][]Button{
+				{{Text: "Refresh", Data: "cmd:sessions"}},
+			},
+		}
+	}
+	var rows [][]Button
+	var row []Button
+	for _, sess := range sessions {
+		label := fmt.Sprintf("Attach: %s (%s)", sess.Name, sess.Program)
+		row = append(row, Button{Text: label, Data: "attach:" + sess.Name})
+		if len(row) == 2 {
+			rows = append(rows, row)
+			row = nil
+		}
+	}
+	if len(row) > 0 {
+		rows = append(rows, row)
+	}
+	rows = append(rows, []Button{
+		{Text: "Active Streams", Data: "cmd:active"},
+		{Text: "Refresh", Data: "cmd:sessions"},
+	})
+	return Reply{
+		Text:    "tmux sessions (tap a session to attach):\n\n" + listing,
+		Buttons: rows,
+	}
+}
+
+func (s *Service) peek(ctx context.Context, arg string) string {
+	name, lines, err := parsePeek(arg)
 	if err != nil {
 		return err.Error()
 	}
-	// The leading has-session pins the name to an exact match, because a bare
-	// -t name also matches a prefix (e.g. "a4" would hit "a440").
+	// The leading = pins the name to an exact match, because a bare -t name
+	// also matches a prefix (e.g. "a4" would hit "a440").
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return err.Error()
 	}
@@ -73,28 +143,37 @@ func (s *Service) tail(ctx context.Context, arg string) string {
 	return tidyPane(out, 3900)
 }
 
-// say types one line into a session and presses Enter. Agent programs can be
-// typed into freely; anything else, a plain shell above all, needs an unlock.
-func (s *Service) say(ctx context.Context, arg string, quiet bool) string {
-	name, msg, err := parseSay(arg)
-	if err != nil {
-		return err.Error()
-	}
-	// Each step stops on failure, so nothing is typed into an unverified pane.
+func (s *Service) authorizePane(ctx context.Context, name string) (string, string, bool) {
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
-		return err.Error()
+		return "", err.Error(), false
 	}
-	// The leading = pins the name to an exact match, because a bare -t name also
-	// matches a prefix (e.g. "a4" would hit "a440").
 	prog, err := s.Tmux(ctx, "display", "-p", "-t", name, "#{pane_current_command}")
 	if err != nil {
-		return err.Error()
+		return "", err.Error(), false
 	}
 	prog = strings.TrimSpace(prog)
 	via, ok := s.unlock.authorize(prog, s.agents, time.Now())
-	log.Printf("/say session=%s program=%s via=%s allowed=%v text=%q", name, prog, via, ok, msg)
 	if !ok {
-		return fmt.Sprintf("ไม่ส่ง: session %s กำลังรัน %s อยู่ ต้องส่ง /unlock <รหัส 6 หลัก> ก่อน (ปลดล็อกครั้งละ %d นาที)", name, prog, s.cfg.UnlockMinutes)
+		return prog, fmt.Sprintf(
+			"Refused: session %s is running %s. Send /unlock <6-digit code> first (unlocks for %d min).",
+			name, prog, s.cfg.UnlockMinutes,
+		), false
+	}
+	return prog + ":" + via, "", true
+}
+
+// send types one line into a session and presses Enter. Allowlisted harness
+// programs can be typed into freely; anything else, such as a plain shell,
+// requires /unlock first.
+func (s *Service) send(ctx context.Context, arg string, quiet bool) string {
+	name, msg, err := parseSend(arg)
+	if err != nil {
+		return err.Error()
+	}
+	authInfo, refusal, ok := s.authorizePane(ctx, name)
+	log.Printf("/send session=%s auth=%s allowed=%v text=%q", name, authInfo, ok, msg)
+	if !ok {
+		return refusal
 	}
 	for _, argv := range [][]string{
 		// A pane in copy mode (mouse scroll) routes keys through its own key
@@ -110,10 +189,47 @@ func (s *Service) say(ctx context.Context, arg string, quiet bool) string {
 	if quiet {
 		return ""
 	}
-	return "ส่งแล้ว ดูผลด้วย /tail " + name
+	return "Sent to " + name + ". Use /peek " + name + " to inspect output."
 }
 
-// tmuxOut runs one tmux command and returns its output, or tmux's own error text.
+// allowedQuickKeys restricts inline-button keys to a safe fixed set.
+var allowedQuickKeys = map[string][]string{
+	"Enter":  {"Enter"},
+	"y":      {"y", "Enter"},
+	"Escape": {"Escape"},
+	"C-c":    {"C-c"},
+}
+
+// sendKey sends a single allowlisted control key to a session through the same
+// authorization guard as send.
+func (s *Service) sendKey(ctx context.Context, name, key string) (string, error) {
+	if !tmuxSessionRe.MatchString(name) {
+		return "", errors.New("Invalid session name.")
+	}
+	keys, ok := allowedQuickKeys[key]
+	if !ok {
+		return "", errors.New("Unsupported key.")
+	}
+	authInfo, refusal, allowed := s.authorizePane(ctx, name)
+	log.Printf("quick-key session=%s key=%s auth=%s allowed=%v", name, key, authInfo, allowed)
+	if !allowed {
+		return "", errors.New(refusal)
+	}
+	steps := [][]string{
+		{"if", "-t", name, "-F", "#{pane_in_mode}", "send-keys -t " + name + " -X cancel"},
+	}
+	for _, k := range keys {
+		steps = append(steps, []string{"send-keys", "-t", name, k})
+	}
+	for _, argv := range steps {
+		if _, err := s.Tmux(ctx, argv...); err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("Sent %s to %s", key, name), nil
+}
+
+// TmuxOut runs one tmux command and returns its output, or tmux's own error text.
 func TmuxOut(ctx context.Context, argv ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -140,10 +256,10 @@ func tidyPane(s string, maxRunes int) string {
 	}
 	s = strings.Join(lines, "\n")
 	if r := []rune(s); len(r) > maxRunes {
-		s = "(แสดงเฉพาะท้ายจอ)\n" + string(r[len(r)-(maxRunes-40):])
+		s = "(showing tail of screen)\n" + string(r[len(r)-(maxRunes-40):])
 	}
 	if s == "" {
-		return "(จอว่าง)"
+		return "(empty screen)"
 	}
 	return s
 }
