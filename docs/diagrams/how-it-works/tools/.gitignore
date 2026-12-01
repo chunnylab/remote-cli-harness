@@ -1,0 +1,6 @@
+# The two linters are cloned here by the setup in README.md, pinned to a commit.
+vendor
+# lint.py writes its flattened copies here on every run.
+lint/
+# generate.py imports rig, so Python writes a cache here.
+__pycache__/

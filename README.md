@@ -2,11 +2,17 @@
 
 `remote-cli-harness` lets you monitor and control any CLI coding agent harness (Claude Code, Antigravity CLI, Codex, OpenCode, or any other terminal agent) running inside local `tmux` sessions directly from your phone. It is a standalone Go binary with zero external dependencies. Telegram is supported today, and the core tmux engine lives in `internal/tmuxremote` behind a small transport interface so additional chat adapters can be added later.
 
-## Architecture
+## How it works
+
+![How remote-cli-harness works](docs/diagrams/how-it-works/how-it-works.png)
+
+Source `.drawio` and generator: [`docs/diagrams/how-it-works/`](docs/diagrams/how-it-works/README.md).
+
+## Architecture and trust boundaries
 
 ![remote-cli-harness architecture](docs/diagrams/architecture/architecture.png)
 
-Source `.drawio`, deterministic Python generator, and figure/shape references live in [`docs/diagrams/architecture/`](docs/diagrams/architecture/README.md).
+Source `.drawio`, deterministic Python generator, and figure/shape references: [`docs/diagrams/architecture/`](docs/diagrams/architecture/README.md).
 
 ## Why this exists
 
