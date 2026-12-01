@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ type Button struct {
 }
 
 // Reply is a message and optional inline keyboard card returned to the host.
+// Text is Telegram HTML for parse_mode HTML, as are the toasts and Help.
 type Reply struct {
 	Text    string
 	Buttons [][]Button
@@ -39,9 +41,12 @@ type Telegram interface {
 	Edit(ctx context.Context, chatID, messageID int64, text string, buttons [][]Button) error
 	// Delete removes a message of the chat.
 	Delete(ctx context.Context, chatID, messageID int64) error
-	// CreateTopic creates a forum topic in a supergroup and returns its topic ID.
-	// Return (0, err) when topics are not supported (for example, in a private chat).
+	// CreateTopic creates a forum topic in a supergroup or threaded bot chat and
+	// returns its topic ID. Return (0, err) when topics are not supported.
 	CreateTopic(ctx context.Context, chatID int64, name string) (int64, error)
+	// EditTopic renames an existing forum topic so its tab title matches the
+	// attached tmux session name.
+	EditTopic(ctx context.Context, chatID, topicID int64, name string) error
 	// DeleteTopic deletes a forum topic and clears its history.
 	DeleteTopic(ctx context.Context, chatID, topicID int64) error
 }
@@ -162,7 +167,8 @@ func (s *Service) HandleCallback(ctx context.Context, cb Callback) (reply Reply,
 		session := strings.TrimPrefix(data, "attach:")
 		r, err := s.attach(ctx, cb.ChatID, cb.TopicID, session)
 		if err != nil {
-			return Reply{Text: err.Error()}, err.Error(), true
+			msg := Escape(err.Error())
+			return Reply{Text: msg}, msg, true
 		}
 		return r, "Attached to " + session, true
 	case data == "detach:all":
@@ -187,7 +193,8 @@ func (s *Service) HandleCallback(ctx context.Context, cb Callback) (reply Reply,
 		}
 		msg, err := s.sendKey(ctx, session, key)
 		if err != nil {
-			return Reply{Text: err.Error()}, err.Error(), true
+			msg = Escape(err.Error())
+			return Reply{Text: msg}, msg, true
 		}
 		return Reply{}, msg, true
 	}
@@ -210,7 +217,7 @@ func (s *Service) detachByTopic(ctx context.Context, chatID, fromTopic, targetTo
 		if err := s.tg.DeleteTopic(ctx, chatID, entry.topicID); err != nil {
 			log.Printf("/close delete topic=%d error: %v", entry.topicID, err)
 			return Reply{
-				Text:    fmt.Sprintf("Detached from %s and cleared screen. (Could not delete topic: %v)", entry.session, err),
+				Text:    fmt.Sprintf("Detached from %s and cleared screen. (Could not delete topic: %s)", entry.session, Escape(err.Error())),
 				Buttons: stoppedButtons(entry.session),
 			}
 		}
@@ -265,7 +272,10 @@ func (s *Service) command(ctx context.Context, chatID, threadID int64, text stri
 	case "/attach":
 		r, err := s.attach(ctx, chatID, threadID, arg)
 		if err != nil {
-			return Reply{Text: err.Error()}, true
+			return Reply{
+				Text:    Escape(err.Error()),
+				Buttons: [][]Button{{{Text: "Sessions", Data: "cmd:sessions"}}},
+			}, true
 		}
 		return r, true
 	case "/detach":
@@ -312,8 +322,7 @@ func (s *Service) unbind(topic int64) {
 func (s *Service) Help() string {
 	programs := append([]string(nil), s.cfg.AgentPrograms...)
 	sort.Strings(programs)
-	return "tmux commands:\n" +
-		"/sessions - List tmux sessions and attach with one tap (alias: /ls)\n" +
+	body := "/sessions - List tmux sessions and attach with one tap (alias: /ls)\n" +
 		"/attach <session> - Attach live view (opens a dedicated topic in Forum groups)\n" +
 		"/detach [session|all] - Detach and clear the live screen (keeps tmux running)\n" +
 		"/close [session|all] - Detach and delete the session topic\n" +
@@ -324,7 +333,11 @@ func (s *Service) Help() string {
 		fmt.Sprintf("/unlock <6-digit-code> - Unlock non-harness panes for %d min\n", s.cfg.UnlockMinutes) +
 		"/lock - Re-lock non-harness panes immediately\n\n" +
 		"While attached, type directly in that chat or topic to send input to the tmux session (prefix // for slash commands)."
+	return "<b>tmux commands</b>\n" + helpCmdRe.ReplaceAllString(Escape(body), "<code>$1</code> - ")
 }
+
+// helpCmdRe matches the command and its arguments at the start of a help line.
+var helpCmdRe = regexp.MustCompile(`(?m)^(/[a-z]+.*?) - `)
 
 // HelpCard returns the command guide with BotFather-style quick action buttons.
 func (s *Service) HelpCard() Reply {

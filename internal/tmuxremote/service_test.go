@@ -2,8 +2,10 @@ package tmuxremote
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +28,10 @@ func (refusingTelegram) Delete(context.Context, int64, int64) error {
 
 func (refusingTelegram) CreateTopic(context.Context, int64, string) (int64, error) {
 	return 0, errors.New("test must not create topic on Telegram")
+}
+
+func (refusingTelegram) EditTopic(context.Context, int64, int64, string) error {
+	return errors.New("test must not edit topic on Telegram")
 }
 
 func (refusingTelegram) DeleteTopic(context.Context, int64, int64) error {
@@ -84,7 +90,7 @@ func TestHandleClaimsOnlyItsOwnCommands(t *testing.T) {
 			t.Fatalf("%q: must be claimed with a reply, got %q %v", text, reply.Text, handled)
 		}
 	}
-	if !strings.Contains(s.Help(), "agy, claude") || !strings.Contains(s.Help(), "/attach <session>") {
+	if !strings.Contains(s.Help(), "agy, claude") || !strings.Contains(s.Help(), "<code>/attach &lt;session&gt;</code> - ") {
 		t.Fatalf("help: %q", s.Help())
 	}
 }
@@ -98,7 +104,7 @@ func TestSessionsCardListsAttachButtons(t *testing.T) {
 		return "api\tclaude\t/srv/api\nweb\tagy\t/srv/web\n", nil
 	}
 	reply, handled := s.Handle(context.Background(), Message{ChatID: 1, Text: "/sessions"})
-	if !handled || !strings.Contains(reply.Text, "api | claude") || len(reply.Buttons) < 2 {
+	if !handled || !strings.Contains(reply.Text, "<code>api</code> | claude") || len(reply.Buttons) < 2 {
 		t.Fatalf("unexpected sessions card: %+v", reply)
 	}
 	if reply.Buttons[0][0].Data != "attach:api" || reply.Buttons[0][1].Data != "attach:web" {
@@ -115,12 +121,16 @@ type topicTelegram struct {
 	deleted       []int64
 	deletedTopics []int64
 	createdTopics map[int64]string
+	editedTopics  map[int64]string
 	edits         chan string
+	sent          []string
+	topicErr      error
 }
 
-func (tg *topicTelegram) Send(_ context.Context, _, _ int64, _ string, _ [][]Button) (int64, error) {
+func (tg *topicTelegram) Send(_ context.Context, _, _ int64, text string, _ [][]Button) (int64, error) {
 	tg.mu.Lock()
 	defer tg.mu.Unlock()
+	tg.sent = append(tg.sent, text)
 	tg.nextMsgID++
 	return 100 + tg.nextMsgID, nil
 }
@@ -154,11 +164,21 @@ func (tg *topicTelegram) CreateTopic(_ context.Context, _ int64, name string) (i
 	return id, nil
 }
 
+func (tg *topicTelegram) EditTopic(_ context.Context, _, topicID int64, name string) error {
+	tg.mu.Lock()
+	defer tg.mu.Unlock()
+	if tg.editedTopics == nil {
+		tg.editedTopics = map[int64]string{}
+	}
+	tg.editedTopics[topicID] = name
+	return nil
+}
+
 func (tg *topicTelegram) DeleteTopic(_ context.Context, _, topicID int64) error {
 	tg.mu.Lock()
 	defer tg.mu.Unlock()
 	tg.deletedTopics = append(tg.deletedTopics, topicID)
-	return nil
+	return tg.topicErr
 }
 
 func (tg *topicTelegram) deletedSoFar() string {
@@ -270,5 +290,159 @@ func TestAttachedTopicTypesDirectlyAndClearsOnDetachAndClose(t *testing.T) {
 	tg.mu.Unlock()
 	if deletedTopics != "[502]" {
 		t.Fatalf("expected topic 502 to be deleted, got %s", deletedTopics)
+	}
+}
+
+// Telegram rejects a whole message whose HTML is malformed, so whatever tmux or
+// Telegram says, every text of this package has to stay well formed.
+func TestEveryTextIsWellFormedHTML(t *testing.T) {
+	const nasty = "tmux error: can't find <s> & \"x\" ```\n"
+	tg := &topicTelegram{allowTopics: true, edits: make(chan string, 64), topicErr: errors.New(nasty)}
+	s, err := New(Config{}, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tmux = func(_ context.Context, argv ...string) (string, error) {
+		switch argv[0] {
+		case "has-session":
+			return "", nil
+		case "list-panes":
+			return "api\tpr<og>\t/srv/a&b\n", nil
+		case "display":
+			return "pr<og>\n", nil
+		case "capture-pane":
+			return "<b>not bold</b> & ```", nil
+		}
+		return "", errors.New(nasty)
+	}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		for _, e := range s.watcher.stopAll(false) {
+			waitDone(e)
+		}
+	})
+
+	var texts []string
+	keep := func(text string) { texts = append(texts, text) }
+	for _, m := range []Message{
+		{Text: "/sessions"},
+		{Text: "/peek api"},
+		{Text: "/peek nope"},
+		{Text: "/attach api"},
+		{TopicID: 501, Text: "/close"}, // DeleteTopic fails
+		{Text: "/attach api"},
+		{Text: "/close all"},   // DeleteTopic fails
+		{Text: "/send api hi"}, // refused: pane program is not a harness
+		{Text: "/send nope hi"},
+		{Text: "/active"},
+	} {
+		reply, handled := s.Handle(ctx, Message{ChatID: 1, TopicID: m.TopicID, Text: m.Text})
+		if !handled {
+			t.Fatalf("%s: not handled", m.Text)
+		}
+		keep(reply.Text)
+	}
+	for _, data := range []string{"attach:nope", "key:api:C-c", "detach:999"} {
+		reply, toast, _ := s.HandleCallback(ctx, Callback{ChatID: 1, Data: data})
+		keep(reply.Text)
+		keep(toast)
+	}
+	keep(s.Help())
+	for _, e := range s.watcher.stopAll(false) {
+		waitDone(e)
+	}
+	for drained := false; !drained; {
+		select {
+		case edited := <-tg.edits:
+			keep(edited)
+		default:
+			drained = true
+		}
+	}
+	tg.mu.Lock()
+	texts = append(texts, tg.sent...)
+	tg.mu.Unlock()
+
+	for _, text := range texts {
+		if err := wellFormed(text); err != nil {
+			t.Errorf("Telegram would reject %q: %v", text, err)
+		}
+	}
+}
+
+// wellFormed reports whether Telegram can parse text as HTML.
+func wellFormed(text string) error {
+	if text == "" {
+		return nil
+	}
+	d := xml.NewDecoder(strings.NewReader("<x>" + text + "</x>"))
+	for {
+		if _, err := d.Token(); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+}
+
+func TestAttachValidatesBeforeCreatingTabAndRenamesExistingTab(t *testing.T) {
+	tg := &topicTelegram{allowTopics: true, edits: make(chan string, 64)}
+	s := &Service{
+		agents: map[string]bool{"claude": true},
+		cfg:    Config{UnlockMinutes: 10, StreamTopicID: 20978},
+		Tmux: func(_ context.Context, argv ...string) (string, error) {
+			if argv[0] == "has-session" && argv[2] != "=api" && argv[2] != "=web" {
+				return "", fmt.Errorf("tmux error: can't find session: %s", strings.TrimPrefix(argv[2], "="))
+			}
+			if argv[0] == "capture-pane" {
+				return "ready", nil
+			}
+			return "api\tclaude\t/srv/api\nweb\tclaude\t/srv/web\n", nil
+		},
+		unlock:  &unlockState{},
+		watcher: &watcher{},
+		bound:   map[int64]string{},
+		tg:      tg,
+	}
+	t.Cleanup(func() {
+		for _, e := range s.watcher.stopAll(false) {
+			waitDone(e)
+		}
+	})
+	ctx := context.Background()
+
+	// 1. /sessions in the main control topic (20978) replies inline without creating any tab.
+	rSess, ok := s.Handle(ctx, Message{ChatID: 1, TopicID: 20978, Text: "/sessions"})
+	if !ok || !strings.Contains(rSess.Text, "api") || len(tg.createdTopics) != 0 {
+		t.Fatalf("/sessions must not create a topic: reply=%+v created=%v", rSess, tg.createdTopics)
+	}
+
+	// 2. /attach with a non-existent or malformed session fails before creating any tab.
+	for _, bad := range []string{"/attach nope", "/attach bad.name"} {
+		rBad, handled := s.Handle(ctx, Message{ChatID: 1, TopicID: 20978, Text: bad})
+		if !handled || rBad.Text == "" || len(rBad.Buttons) == 0 {
+			t.Fatalf("%q: expected error reply with Sessions button, got %+v", bad, rBad)
+		}
+	}
+	if len(tg.createdTopics) != 0 || len(tg.editedTopics) != 0 {
+		t.Fatalf("failed /attach must not create or rename any topic: created=%v edited=%v", tg.createdTopics, tg.editedTopics)
+	}
+
+	// 3. Valid /attach from the main control topic (20978) creates a new tab named after the tmux session.
+	rOK, handled := s.Handle(ctx, Message{ChatID: 1, TopicID: 20978, Text: "/attach api"})
+	if !handled || !strings.Contains(rOK.Text, `tab "api"`) {
+		t.Fatalf("/attach api from main topic: got %+v %v", rOK, handled)
+	}
+	if tg.createdTopics[501] != "api" {
+		t.Fatalf("expected created topic 501 named 'api', got %v", tg.createdTopics)
+	}
+
+	// 4. Valid /attach inside a separate existing tab (900) attaches there and renames the tab to the tmux session name.
+	rTab, handled := s.Handle(ctx, Message{ChatID: 1, TopicID: 900, Text: "/attach web"})
+	if !handled || rTab.Text != "" {
+		t.Fatalf("/attach web inside existing tab: got %+v %v", rTab, handled)
+	}
+	if tg.editedTopics[900] != "web" {
+		t.Fatalf("expected existing topic 900 renamed to 'web', got %v", tg.editedTopics)
 	}
 }

@@ -32,6 +32,10 @@ func (refusingTelegram) CreateTopic(context.Context, int64, string) (int64, erro
 	return 0, errors.New("test must not create topic on Telegram")
 }
 
+func (refusingTelegram) EditTopic(context.Context, int64, int64, string) error {
+	return errors.New("test must not edit topic on Telegram")
+}
+
 func (refusingTelegram) DeleteTopic(context.Context, int64, int64) error {
 	return errors.New("test must not delete topic on Telegram")
 }
@@ -118,12 +122,5 @@ func TestBotCommandsAndInlineMarkup(t *testing.T) {
 	}
 	if inlineKeyboardMarkup(nil) != nil {
 		t.Fatal("empty buttons must produce nil markup")
-	}
-}
-
-func TestSplitChunks(t *testing.T) {
-	chunks := splitChunks("abcdef", 4)
-	if len(chunks) != 2 || chunks[0] != "abcd" || chunks[1] != "ef" {
-		t.Fatalf("got %v", chunks)
 	}
 }

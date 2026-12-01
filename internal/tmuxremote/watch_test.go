@@ -41,6 +41,8 @@ func (listTelegram) CreateTopic(context.Context, int64, string) (int64, error) {
 	return 0, errors.New("no topics")
 }
 
+func (listTelegram) EditTopic(context.Context, int64, int64, string) error { return nil }
+
 func (listTelegram) DeleteTopic(context.Context, int64, int64) error { return nil }
 
 // rateLimitedTelegram answers the first `left` edits with Telegram's 429 body.
@@ -85,7 +87,7 @@ func TestWatchRunsUntilStopped(t *testing.T) {
 	s.runWatch(ctx, &streamEntry{chatID: 1, topicID: 20978, session: "a440"})
 
 	live, stopped := fmt.Sprintf(watchLiveHeader, "a440"), fmt.Sprintf(watchStoppedHeader, "a440")
-	want := []string{"send 20978 " + live + "A", "edit 7 " + live + "B", "edit 7 " + live + "C", "edit 7 " + stopped + "C"}
+	want := []string{"send 20978 " + live + "<pre>A</pre>", "edit 7 " + live + "<pre>B</pre>", "edit 7 " + live + "<pre>C</pre>", "edit 7 " + stopped + "<pre>C</pre>"}
 	if strings.Join(ops, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(ops, "\n"), strings.Join(want, "\n"))
 	}
@@ -138,14 +140,14 @@ func TestWatchEditsOnContentNotAnimation(t *testing.T) {
 			t.Fatalf("watch did not produce %q", want)
 		}
 	}
-	nextOp("send 0 " + live + start)
+	nextOp("send 0 " + live + "<pre>" + start + "</pre>")
 	sent.Store(true)
-	nextOp("edit 7 " + live + anim)
+	nextOp("edit 7 " + live + "<pre>" + anim + "</pre>")
 	moved.Store(true)
-	nextOp("edit 7 " + live + next)
+	nextOp("edit 7 " + live + "<pre>" + next + "</pre>")
 	cancel()
 	<-done
-	nextOp("edit 7 " + stopped + next)
+	nextOp("edit 7 " + stopped + "<pre>" + next + "</pre>")
 }
 
 // chanTelegram reports every send, edit, and delete on a channel.
@@ -169,6 +171,8 @@ func (tg chanTelegram) Delete(_ context.Context, _, id int64) error {
 func (chanTelegram) CreateTopic(context.Context, int64, string) (int64, error) {
 	return 0, errors.New("no topics")
 }
+
+func (chanTelegram) EditTopic(context.Context, int64, int64, string) error { return nil }
 
 func (chanTelegram) DeleteTopic(context.Context, int64, int64) error { return nil }
 
@@ -269,7 +273,7 @@ func TestAttachRejectsBadSession(t *testing.T) {
 			return "", fmt.Errorf("tmux error: can't find session: a4")
 		},
 	}
-	if _, err := s.attach(context.Background(), 1, 0, "a440.x"); err == nil || !strings.Contains(err.Error(), "/attach <session>") {
+	if _, err := s.attach(context.Background(), 1, 0, "a440.x"); err == nil || !strings.Contains(err.Error(), "/attach &lt;session&gt;") {
 		t.Fatalf("malformed name: got %v", err)
 	}
 	if _, err := s.attach(context.Background(), 1, 0, "a4"); err == nil || !strings.Contains(err.Error(), "can't find session") {

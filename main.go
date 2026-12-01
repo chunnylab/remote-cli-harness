@@ -305,7 +305,7 @@ func (a *App) tgAPI(ctx context.Context, method string, payload any) ([]byte, er
 
 // Send, Edit, Delete, CreateTopic, and DeleteTopic satisfy tmuxremote.Telegram.
 func (a *App) Send(ctx context.Context, chatID, threadID int64, text string, buttons [][]tmuxremote.Button) (int64, error) {
-	payload := map[string]any{"chat_id": chatID, "text": text}
+	payload := map[string]any{"chat_id": chatID, "text": text, "parse_mode": "HTML"}
 	if threadID != 0 {
 		payload["message_thread_id"] = threadID
 	}
@@ -332,6 +332,7 @@ func (a *App) Edit(ctx context.Context, chatID, messageID int64, text string, bu
 		"chat_id":    chatID,
 		"message_id": messageID,
 		"text":       text,
+		"parse_mode": "HTML",
 	}
 	if markup := inlineKeyboardMarkup(buttons); markup != nil {
 		payload["reply_markup"] = markup
@@ -367,6 +368,15 @@ func (a *App) CreateTopic(ctx context.Context, chatID int64, name string) (int64
 	return resp.Result.MessageThreadID, nil
 }
 
+func (a *App) EditTopic(ctx context.Context, chatID, topicID int64, name string) error {
+	_, err := a.tgAPI(ctx, "editForumTopic", map[string]any{
+		"chat_id":           chatID,
+		"message_thread_id": topicID,
+		"name":              name,
+	})
+	return err
+}
+
 func (a *App) DeleteTopic(ctx context.Context, chatID, topicID int64) error {
 	_, err := a.tgAPI(ctx, "deleteForumTopic", map[string]any{
 		"chat_id":           chatID,
@@ -379,7 +389,7 @@ func (a *App) answerCallback(ctx context.Context, callbackID, text string) {
 	if callbackID == "" {
 		return
 	}
-	payload := map[string]any{"callback_query_id": callbackID}
+	payload := map[string]any{"callback_query_id": callbackID, "parse_mode": "HTML"}
 	if text != "" {
 		if r := []rune(text); len(r) > 180 {
 			text = string(r[:180])
@@ -395,46 +405,24 @@ func (a *App) sendReply(ctx context.Context, chatID int64, reply tmuxremote.Repl
 	if reply.Text == "" {
 		return nil
 	}
-	chunks := splitChunks(reply.Text, 4000)
-	var firstErr error
-	for i, chunk := range chunks {
-		payload := map[string]any{
-			"chat_id": chatID,
-			"text":    chunk,
-		}
-		if topic := replyTopic(ctx); topic != 0 {
-			payload["message_thread_id"] = topic
-		}
-		if i == len(chunks)-1 {
-			if markup := inlineKeyboardMarkup(reply.Buttons); markup != nil {
-				payload["reply_markup"] = markup
-			}
-		}
-		if _, err := a.tgAPI(ctx, "sendMessage", payload); err != nil {
-			log.Printf("sendMessage error: %v", err)
-			if firstErr == nil {
-				firstErr = err
-			}
-		}
+	// Replies stay under Telegram's 4096 characters, and splitting one would
+	// cut through an HTML entity.
+	payload := map[string]any{
+		"chat_id":    chatID,
+		"text":       reply.Text,
+		"parse_mode": "HTML",
 	}
-	return firstErr
-}
-
-func splitChunks(s string, maxLen int) []string {
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return []string{s}
+	if topic := replyTopic(ctx); topic != 0 {
+		payload["message_thread_id"] = topic
 	}
-	var out []string
-	for len(runes) > 0 {
-		n := maxLen
-		if len(runes) < n {
-			n = len(runes)
-		}
-		out = append(out, string(runes[:n]))
-		runes = runes[n:]
+	if markup := inlineKeyboardMarkup(reply.Buttons); markup != nil {
+		payload["reply_markup"] = markup
 	}
-	return out
+	if _, err := a.tgAPI(ctx, "sendMessage", payload); err != nil {
+		log.Printf("sendMessage error: %v", err)
+		return err
+	}
+	return nil
 }
 
 func (a *App) runTelegramLoop(ctx context.Context) {
@@ -533,11 +521,11 @@ func (a *App) statusReply() tmuxremote.Reply {
 	}
 	return tmuxremote.Reply{
 		Text: fmt.Sprintf(
-			"remote-cli-harness status\n- Uptime: %s\n- Heap: %.1f MB\n- Active attached streams: %d\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Fallback topic (WATCH_TOPIC_ID): %d",
+			"<b>remote-cli-harness status</b>\n- Uptime: %s\n- Heap: %.1f MB\n- Active attached streams: %d\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Fallback topic (WATCH_TOPIC_ID): %d",
 			time.Since(a.startTime).Round(time.Second),
 			float64(m.Alloc)/1024/1024,
 			a.remote.ActiveCount(),
-			strings.Join(a.cfg.SayPrograms, ", "),
+			tmuxremote.Escape(strings.Join(a.cfg.SayPrograms, ", ")),
 			totpState,
 			a.cfg.WatchTopicID,
 		),
@@ -552,12 +540,12 @@ func (a *App) statusReply() tmuxremote.Reply {
 
 func (a *App) welcomeCard() tmuxremote.Reply {
 	return tmuxremote.Reply{
-		Text: "remote-cli-harness\nControl local tmux sessions directly from Telegram.\n\n" +
+		Text: "<b>remote-cli-harness</b>\nControl local tmux sessions directly from Telegram.\n\n" +
 			a.remote.Help() +
-			"\n\nBot commands:\n" +
-			"/status - Show uptime, memory, active streams, and harnesses\n" +
-			"/whoami - Show current Chat ID and Topic ID\n" +
-			"/help - Show this command card",
+			"\n\n<b>Bot commands</b>\n" +
+			"<code>/status</code> - Show uptime, memory, active streams, and harnesses\n" +
+			"<code>/whoami</code> - Show current Chat ID and Topic ID\n" +
+			"<code>/help</code> - Show this command card",
 		Buttons: [][]tmuxremote.Button{
 			{
 				{Text: "Sessions", Data: "cmd:sessions"},

@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	watchLiveHeader    = "▶ Attached: %s\nType directly here to send input to this tmux session (use // for slash commands).\n\n"
-	watchStoppedHeader = "⏹ Detached: %s\n\n"
+	watchLiveHeader    = "<b>▶ Attached: %s</b>\nType directly here to send input to this tmux session (use // for slash commands).\n\n"
+	watchStoppedHeader = "<b>⏹ Detached: %s</b>\n\n"
 )
 
 // Telegram has no streaming for bots: an attached view edits one message in place.
@@ -268,38 +268,48 @@ func stoppedButtons(session string) [][]Button {
 	}
 }
 
-// attach streams a pane into one Telegram message that is edited in place.
-// When called from the main chat of a Forum group, it creates a dedicated topic
-// per session so multiple sessions can run side by side.
+// attach validates that the requested tmux session exists before creating or
+// renaming any Telegram topic, then streams the pane into one message edited in
+// place. When called from the main chat or configured main control topic, it
+// creates a dedicated topic named after the tmux session so multiple sessions
+// run side by side.
 func (s *Service) attach(ctx context.Context, chatID, threadID int64, arg string) (Reply, error) {
 	name := strings.TrimSpace(arg)
 	if !tmuxSessionRe.MatchString(name) {
-		return Reply{}, errors.New("Usage: /attach <session>")
+		return Reply{}, errors.New("Usage: <code>/attach &lt;session&gt;</code>")
 	}
+	// Validate the exact tmux session before creating or modifying any topic.
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return Reply{}, err
 	}
 
+	if existing, ok := s.watcher.findBySession(name); ok && existing.topicID != 0 && existing.topicID != threadID {
+		return Reply{
+			Text: fmt.Sprintf("Session %s is already attached in tab %q (topic %d).", name, name, existing.topicID),
+			Buttons: [][]Button{
+				{
+					{Text: "Detach " + name, Data: fmt.Sprintf("detach:%d", existing.topicID)},
+					{Text: "Active Streams", Data: "cmd:active"},
+				},
+			},
+		}, nil
+	}
+
 	targetTopic := threadID
 	createdTopic := false
+	isMainTab := threadID == 0 || (s.cfg.StreamTopicID != 0 && threadID == s.cfg.StreamTopicID)
 
-	if threadID == 0 {
-		if existing, ok := s.watcher.findBySession(name); ok && existing.topicID != 0 {
-			return Reply{
-				Text: fmt.Sprintf("Session %s is already attached in topic %d.", name, existing.topicID),
-				Buttons: [][]Button{
-					{
-						{Text: "Detach " + name, Data: fmt.Sprintf("detach:%d", existing.topicID)},
-						{Text: "Active Streams", Data: "cmd:active"},
-					},
-				},
-			}, nil
-		}
+	if isMainTab {
 		if newTopic, err := s.tg.CreateTopic(ctx, chatID, name); err == nil && newTopic > 0 {
 			targetTopic = newTopic
 			createdTopic = true
-		} else if s.cfg.StreamTopicID != 0 {
-			targetTopic = s.cfg.StreamTopicID
+		} else {
+			log.Printf("/attach createForumTopic session=%s error: %v (attaching in current chat)", name, err)
+		}
+	} else if threadID != 0 {
+		// Ensure the existing tab title matches the exact tmux session name.
+		if err := s.tg.EditTopic(ctx, chatID, threadID, name); err != nil {
+			log.Printf("/attach editForumTopic session=%s topic=%d error: %v", name, threadID, err)
 		}
 	}
 
@@ -317,7 +327,7 @@ func (s *Service) attach(ctx context.Context, chatID, threadID int64, arg string
 
 	if targetTopic != threadID {
 		return Reply{
-			Text: fmt.Sprintf("Attached to %s in topic %q. Open that topic to view live output and type directly.", name, name),
+			Text: fmt.Sprintf("Attached to %s in tab %q. Open that tab to view live output and type directly.", name, name),
 			Buttons: [][]Button{
 				{
 					{Text: "Active Streams", Data: "cmd:active"},
@@ -393,7 +403,7 @@ func (s *Service) detach(ctx context.Context, chatID, threadID int64, arg string
 		if err := s.tg.DeleteTopic(ctx, chatID, entry.topicID); err != nil {
 			log.Printf("/close delete topic=%d error: %v", entry.topicID, err)
 			return Reply{
-				Text:    fmt.Sprintf("Detached from %s and cleared screen. (Could not delete topic: %v)", entry.session, err),
+				Text:    fmt.Sprintf("Detached from %s and cleared screen. (Could not delete topic: %s)", entry.session, Escape(err.Error())),
 				Buttons: stoppedButtons(entry.session),
 			}
 		}
@@ -422,13 +432,13 @@ func (s *Service) activeCard() Reply {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Active attached sessions (%d/%d):\n", len(streams), maxConcurrentStreams)
+	fmt.Fprintf(&b, "<b>Active attached sessions (%d/%d)</b>:\n", len(streams), maxConcurrentStreams)
 	var rows [][]Button
 	for _, st := range streams {
 		if st.TopicID != 0 {
-			fmt.Fprintf(&b, "- %s (topic %d)\n", st.Session, st.TopicID)
+			fmt.Fprintf(&b, "- <code>%s</code> (topic %d)\n", st.Session, st.TopicID)
 		} else {
-			fmt.Fprintf(&b, "- %s (main chat)\n", st.Session)
+			fmt.Fprintf(&b, "- <code>%s</code> (main chat)\n", st.Session)
 		}
 		rows = append(rows, []Button{
 			{Text: "Detach " + st.Session, Data: fmt.Sprintf("detach:%d", st.TopicID)},
@@ -468,7 +478,7 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 	var messageID int64
 	_, err = s.call(ctx, func() error {
 		var err error
-		messageID, err = s.tg.Send(ctx, chatID, topicID, live+screen, buttons)
+		messageID, err = s.tg.Send(ctx, chatID, topicID, live+pre(screen), buttons)
 		return err
 	})
 	if err != nil {
@@ -485,7 +495,7 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 			return
 		}
 		_, err := s.call(context.Background(), func() error {
-			return s.tg.Edit(context.Background(), chatID, messageID, stopped+screen, stoppedButtons(name))
+			return s.tg.Edit(context.Background(), chatID, messageID, stopped+pre(screen), stoppedButtons(name))
 		})
 		if err != nil {
 			log.Printf("/attach final edit session=%s error: %v", name, err)
@@ -517,7 +527,7 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 			now := time.Now()
 			if nextKey := quiet(next); nextKey != key || now.Sub(shown) >= watchHeartbeat {
 				var waits int
-				waits, err = s.call(ctx, func() error { return s.tg.Edit(ctx, chatID, messageID, live+next, buttons) })
+				waits, err = s.call(ctx, func() error { return s.tg.Edit(ctx, chatID, messageID, live+pre(next), buttons) })
 				if err == nil {
 					if waits > 0 {
 						limited = now
