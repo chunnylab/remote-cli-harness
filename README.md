@@ -1,6 +1,6 @@
 # remote-cli-harness
 
-`remote-cli-harness` lets you monitor and control any CLI coding agent harness (Claude Code, Antigravity CLI, Codex, OpenCode, or any other terminal agent) running inside local `tmux` sessions directly from your phone. Telegram is supported today, and the architecture is kept independent of any single harness or model provider.
+`remote-cli-harness` lets you monitor and control any CLI coding agent harness (Claude Code, Antigravity CLI, Codex, OpenCode, or any other terminal agent) running inside local `tmux` sessions directly from your phone. It is a standalone Go binary with zero external dependencies. Telegram is supported today, and the core tmux engine lives in `internal/tmuxremote` behind a small transport interface so additional chat adapters can be added later.
 
 ## Why this exists
 
@@ -10,11 +10,9 @@ Controlling long-running CLI coding agents from a phone has three recurring fric
 2. **Each harness requires its own remote UI**: Every coding agent ships a different web dashboard or mobile companion app, so switching harnesses means juggling separate tools.
 3. **Built-in remote features break with custom models**: For example, if you run Claude Code against a custom model provider such as Z.AI's GLM, its built-in remote feature stops working.
 
-`remote-cli-harness` removes all three by bridging local `tmux` sessions to Telegram (built on [`chunnylab/tmux-remote`](https://github.com/chunnylab/tmux-remote)). You open Telegram, check live progress (`/watch`, `/tail`), and send instructions (`/say`) immediately without SSH logins or dropped sessions.
+`remote-cli-harness` removes all three by bridging local `tmux` sessions to Telegram. You open Telegram, check live progress (`/watch`, `/tail`), and send instructions (`/say`) immediately without SSH logins or dropped sessions.
 
 To keep your workstation safe if your Telegram account is ever compromised or exploited, direct `/say` input is allowed only when the target pane is running an allowlisted coding harness (`SAY_PROGRAMS`). If the pane is running a plain shell (`bash`, `zsh`) or any other program, `/say` refuses input until you verify with a 6-digit MFA (TOTP) code via `/unlock`.
-
-Optional modules for on-demand Hermes CLI turns, scheduled daily briefs, and a Gmail IMAP IDLE watcher are also included and stay disabled unless configured.
 
 ## Security model
 
@@ -43,7 +41,7 @@ cd remote-cli-harness
 What `./install.sh` does:
 
 1. Verifies Go 1.24+ and `tmux`.
-2. Builds the binary (fetching `github.com/chunnylab/tmux-remote` automatically) and installs it to `~/.local/lib/remote-cli-harness/remote-cli-harness`.
+2. Builds the binary (Go standard library only, no external dependencies) and installs it to `~/.local/lib/remote-cli-harness/remote-cli-harness`.
 3. Creates `~/.config/remote-cli-harness/.env` (`0600` permissions) and walks you through setting `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_IDS`, `SAY_PROGRAMS`, `TOTP_SECRET`, and `WATCH_TOPIC_ID`. If `.env` already exists, it is left untouched.
 4. On Linux with an active `systemd --user` session, installs, enables, and starts `remote-cli-harness.service`.
 
@@ -191,7 +189,7 @@ Then monitor and control it from Telegram:
 | `/unlock <6-digit-code>` | Unlock `/say` for non-harness panes for `UNLOCK_MINUTES` using your authenticator app |
 | `/lock` | Re-lock non-harness panes immediately |
 | `/whoami` | Show the current Chat ID and Topic ID (when sent in a topic) |
-| `/status` | Show uptime, memory usage, and enabled features |
+| `/status` | Show uptime, memory usage, and configured harnesses |
 | `/help` | Show all available commands |
 
 How `/watch` handles Telegram rate limits:
@@ -202,52 +200,20 @@ How `/watch` handles Telegram rate limits:
 
 ## Configuration reference
 
-`remote-cli-harness` loads `~/.config/remote-cli-harness/.env` first, then `./.env` in the working directory. Environment variables already set in the shell take precedence. Paths starting with `~/` are expanded automatically.
-
-### Required for remote tmux sessions
+`remote-cli-harness` loads `~/.config/remote-cli-harness/.env` first, then `./.env` in the working directory. Environment variables already set in the shell take precedence.
 
 | Variable | Default | Description |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | (required) | Bot token from `@BotFather` |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | (empty) | Comma-separated numeric Telegram chat IDs allowed to use the bot |
-
-### tmux bridge settings
-
-| Variable | Default | Description |
-|---|---|---|
 | `SAY_PROGRAMS` | `claude` (`claude,agy` in `.env.example`) | Comma-separated harness program names `/say` can type into without `/unlock` |
 | `UNLOCK_MINUTES` | `10` | Duration of one `/unlock` in minutes (`1` to `120`) |
 | `TOTP_SECRET` | (empty) | Base32 TOTP secret (at least 16 chars) for `/unlock` MFA |
 | `WATCH_TOPIC_ID` | `0` (main chat) | Telegram topic ID where `/watch` displays its live screen |
 
-### Optional: Hermes CLI, Cron briefs, and Gmail IMAP IDLE
-
-Leave these unset if you only want remote `tmux` session control.
-
-| Variable | Default | Description |
-|---|---|---|
-| `HERMES_BIN` | `~/.local/bin/hermes` | Path to the Hermes CLI binary for non-tmux messages and `/brief` |
-| `HERMES_REASONING` | `low` | Default reasoning level (`low`, `high`, `max`) |
-| `HERMES_TOOLSETS` | `google-workspace,memory,todo,session_search` | Toolsets passed to Hermes CLI via `-t` |
-| `HERMES_TIMEOUT_SEC` | `180` | Timeout per Hermes CLI turn in seconds (minimum `11`) |
-| `LOG_DIR` | `~/.config/remote-cli-harness/logs` | Directory for Hermes decision logs (`/logs`) |
-| `CRON_TIMES` | (empty) | Comma-separated local 24h `HH:MM` times to run scheduled `/brief` |
-| `CRON_PROMPT` | built-in brief prompt | Custom prompt used when IMAP is not configured |
-| `IMAP_HOST` | `imap.gmail.com:993` | IMAP TLS server host and port |
-| `IMAP_EMAIL` | (empty) | Gmail address for read-only IMAP IDLE urgent alerts and `/brief` |
-| `IMAP_APP_PASSWORD` | (empty) | Gmail App Password (16 characters, requires Google 2FA) |
-| `RULES_PATH` | `~/.config/remote-cli-harness/rules.json` | JSON rules for urgent email matching (copy from `rules.example.json`) |
-
-Optional Hermes commands (when `HERMES_BIN` is installed):
-
-- `/brief`: Summarize unread emails and today's calendar
-- `/logs [count|today|YYYY-MM-DD|search <keyword>]`: Inspect saved Hermes decision logs
-- `/new`: Start a fresh Hermes conversation session
-- `/reasoning <low|high|max>`: Change reasoning effort for subsequent turns
-
 ## Verification and troubleshooting
 
-Run the test suite with the race detector:
+Run the full test suite (including `internal/tmuxremote`) with the race detector:
 
 ```bash
 go test -race ./...
@@ -265,4 +231,7 @@ Common issues:
 - **`tmux error: no server running`**: No `tmux` session exists yet under your user account. Start one with `tmux new -s work`.
 - **Bot ignores messages**: Check `journalctl --user -u remote-cli-harness.service -n 30` for `Blocked unauthorized chat_id=...` and add that ID to `TELEGRAM_ALLOWED_CHAT_IDS`.
 - **`/say` refused with unlock message**: The active pane is running a program not in `SAY_PROGRAMS` (for example `bash`). Either add the program to `SAY_PROGRAMS` or send `/unlock <6-digit-code>`.
-- **Test IMAP unread detection without Telegram**: Run `remote-cli-harness -check-inbox`.
+
+## Related
+
+- [`chunnylab/tmux-remote`](https://github.com/chunnylab/tmux-remote): Standalone Go library version of the tmux remote engine if you want to embed it in your own bot.
