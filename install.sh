@@ -6,6 +6,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/lib/remote-cli-harness}"
 BIN_PATH="$INSTALL_DIR/remote-cli-harness"
+LINK_DIR="${LINK_DIR:-$HOME/.local/bin}"
+LINK_PATH="$LINK_DIR/remote-cli-harness"
 CONFIG_DIR="${CONFIG_DIR:-$HOME/.config/remote-cli-harness}"
 ENV_FILE="$CONFIG_DIR/.env"
 SERVICE_DIR="$HOME/.config/systemd/user"
@@ -52,6 +54,7 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
     systemctl --user daemon-reload || true
     info "Removed systemd user service."
   fi
+  rm -f "$LINK_PATH"
   rm -f "$BIN_PATH"
   rmdir "$INSTALL_DIR" 2>/dev/null || true
   info "Removed binary at $BIN_PATH."
@@ -76,7 +79,9 @@ info "Building remote-cli-harness..."
 (cd "$SCRIPT_DIR" && go build -o "$BIN_PATH.new" .)
 mv "$BIN_PATH.new" "$BIN_PATH"
 chmod 755 "$BIN_PATH"
-info "Installed binary to $BIN_PATH"
+mkdir -p "$LINK_DIR"
+ln -sf "$BIN_PATH" "$LINK_PATH"
+info "Installed binary to $BIN_PATH (linked at $LINK_PATH)"
 
 # 3. Prepare config directory and .env
 mkdir -p "$CONFIG_DIR"
@@ -207,7 +212,8 @@ fi
 echo ""
 echo "Next steps:"
 STEP=1
-echo "  $STEP. Review $ENV_FILE and make sure TELEGRAM_BOT_TOKEN is set."
+echo "  $STEP. Run the interactive setup wizard anytime to configure or update settings:"
+echo "       remote-cli-harness setup"
 STEP=$((STEP + 1))
 if [[ "$SYSTEMD_INSTALLED" -eq 1 ]]; then
   echo "  $STEP. Restart the service after any .env change:"

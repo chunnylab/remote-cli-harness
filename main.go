@@ -126,10 +126,41 @@ func newRemote(cfg *Config, host tmuxremote.Telegram) (*tmuxremote.Service, erro
 	}, host)
 }
 
+func printCLIUsage() {
+	fmt.Println("Usage: remote-cli-harness [command]")
+	fmt.Println("")
+	fmt.Println("Commands:")
+	fmt.Println("  run              Start the Telegram remote CLI daemon (default)")
+	fmt.Println("  setup [--env f]  Interactive setup wizard for Telegram token, chat ID, harnesses, and MFA")
+	fmt.Println("  help             Show this help message")
+}
+
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "setup":
+			if err := runSetup(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("setup failed: %v", err)
+			}
+			return
+		case "help", "-h", "--help":
+			printCLIUsage()
+			return
+		case "run":
+			// fall through to start daemon
+		default:
+			fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", os.Args[1])
+			printCLIUsage()
+			os.Exit(1)
+		}
+	}
+
 	cfg := loadConfig()
 	if cfg.TelegramToken == "" {
-		log.Fatal("TELEGRAM_BOT_TOKEN is required (set in ~/.config/remote-cli-harness/.env)")
+		log.Fatal("TELEGRAM_BOT_TOKEN is required (run 'remote-cli-harness setup' or set in ~/.config/remote-cli-harness/.env)")
 	}
 
 	app := &App{
@@ -142,9 +173,6 @@ func main() {
 		log.Fatal(err)
 	}
 	app.remote = remote
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	if err := app.registerBotCommands(ctx); err != nil {
 		log.Printf("setMyCommands warning: %v", err)

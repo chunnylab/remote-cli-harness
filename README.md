@@ -41,7 +41,7 @@ cd remote-cli-harness
 What `./install.sh` does:
 
 1. Verifies Go 1.24+ and `tmux`.
-2. Builds the binary (Go standard library only, no external dependencies) and installs it to `~/.local/lib/remote-cli-harness/remote-cli-harness`.
+2. Builds the binary (Go standard library only, no external dependencies), installs it to `~/.local/lib/remote-cli-harness/remote-cli-harness`, and links `~/.local/bin/remote-cli-harness`.
 3. Creates `~/.config/remote-cli-harness/.env` (`0600` permissions) and walks you through setting `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_IDS`, `SAY_PROGRAMS`, `TOTP_SECRET`, and `WATCH_TOPIC_ID`. If `.env` already exists, it is left untouched.
 4. On Linux with an active `systemd --user` session, installs, enables, and starts `remote-cli-harness.service`.
 
@@ -52,6 +52,24 @@ Useful flags:
 ./install.sh --no-systemd        # Build and configure without installing a systemd service
 ./install.sh --uninstall         # Stop service and remove binary (keeps ~/.config/remote-cli-harness)
 ```
+
+## Interactive setup CLI
+
+Run the built-in setup wizard anytime to configure or update your bot settings:
+
+```bash
+remote-cli-harness setup
+```
+
+What `remote-cli-harness setup` handles interactively:
+
+1. **Bot token verification**: Validates `TELEGRAM_BOT_TOKEN` live against Telegram `getMe` and registers the bot's `/` command menu (`setMyCommands`).
+2. **Automatic Chat ID detection**: Type `auto` (or press Enter when unset) and send any message to your bot in Telegram; the CLI captures your Chat ID automatically without manual restarts.
+3. **Harness discovery**: Detects programs currently running inside local `tmux` panes and prompts for `SAY_PROGRAMS`.
+4. **TOTP MFA generation**: Generates a Base32 `TOTP_SECRET` directly in Go (no Python or OpenSSL required) and prints the `otpauth://` URI for your authenticator app.
+5. **Safe save and service restart**: Writes `~/.config/remote-cli-harness/.env` atomically with `0600` permissions and offers to restart `remote-cli-harness.service`.
+
+Pass `--env /path/to/.env` to target a custom config file.
 
 ## Step-by-step setup
 
