@@ -1,6 +1,6 @@
 # remote-cli-harness
 
-`remote-cli-harness` lets you monitor and control any CLI coding agent harness (Claude Code, Antigravity CLI, Codex, OpenCode, Aider, or any other terminal agent) running inside local `tmux` sessions directly from your phone. Telegram is supported today, and the architecture is kept independent of any single harness or model provider.
+`remote-cli-harness` lets you monitor and control any CLI coding agent harness (Claude Code, Antigravity CLI, Codex, OpenCode, or any other terminal agent) running inside local `tmux` sessions directly from your phone. Telegram is supported today, and the architecture is kept independent of any single harness or model provider.
 
 ## Why this exists
 
