@@ -27,7 +27,9 @@ Every figure in the drawing names the file or command it can be checked against.
 | Telegram mark (`telegram.svg`) | simple-icons 16.32.0 (CC0-1.0), `#FFFFFF` on `#0284C7` |
 | Go mark (`go.svg`) | simple-icons 16.32.0 (CC0-1.0), `#00ADD8` |
 | Claude Code mark (`claudecode.svg`) | `@lobehub/icons-static-svg` 1.95.1 (MIT), `#D97757` |
-| Google mark (`google.svg`, for Antigravity CLI) | simple-icons 16.32.0 (CC0-1.0), `#4285F4` |
+| Google mark (`google.svg`, for Antigravity CLI) | simple-icons 16.32.0 (CC0-1.0), `#4285F4` and `#60A5FA` |
+| Codex mark (`codex.svg`) | `@lobehub/icons-static-svg` 1.95.1 (MIT), `#10A37F` and `#FFFFFF` |
+| Terminal mark (`terminal.svg`, for generic CLI / Shell) | Drawn in `tools/logos/terminal.svg` for `diagram-rig`, `#232F3E` |
 
 ## Checks it passed
 
@@ -47,7 +49,8 @@ The drawing at the top of this folder is always the current one, and it is what 
 
 | Folder | What it was |
 |---|---|
-| (current) | Initial Telegram-to-console visual overview (2026-12-01) |
+| `v1/` | Initial overview with single Claude Code console and a text card below for parallel tabs (2026-12-01). Replaced by stacked parallel CLI consoles (`codex-ops`, `agy-web`, `claude-api`) and a supported-harnesses logo strip. |
+| (current) | Stacked dark CLI consoles (`Codex`, `Antigravity`, `Claude Code`) with a supported-harnesses logo strip (2026-12-01) |
 
 ---
 tools/ was scaffolded by diagram-rig @ 5c76a49, 2026-12-01.
