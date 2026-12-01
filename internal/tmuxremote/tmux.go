@@ -15,6 +15,14 @@ import (
 // tmuxSessionRe rejects anything tmux could read as a target other than a session name.
 var tmuxSessionRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// Escape makes text literal inside an HTML message.
+func Escape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}
+
+// pre puts a captured pane in a monospace block, so columns stay aligned.
+func pre(s string) string { return "<pre>" + Escape(s) + "</pre>" }
+
 type sessionInfo struct {
 	Name    string
 	Program string
@@ -24,7 +32,7 @@ type sessionInfo struct {
 func parsePeek(arg string) (name string, lines int, err error) {
 	name, n, _ := strings.Cut(strings.TrimSpace(arg), " ")
 	if !tmuxSessionRe.MatchString(name) {
-		return "", 0, errors.New("Usage: /peek <session> [lines 1-300]")
+		return "", 0, errors.New("Usage: <code>/peek &lt;session&gt;</code> [lines 1-300]")
 	}
 	if lines, err = parseLines(n); err != nil {
 		return "", 0, err
@@ -47,7 +55,7 @@ func parseLines(n string) (int, error) {
 func parseSend(arg string) (name, msg string, err error) {
 	name, msg, _ = strings.Cut(strings.TrimSpace(arg), " ")
 	if !tmuxSessionRe.MatchString(name) || msg == "" {
-		return "", "", errors.New("Usage: /send <session> <text>")
+		return "", "", errors.New("Usage: <code>/send &lt;session&gt; &lt;text&gt;</code>")
 	}
 	// A raw newline submits early and splits one prompt into several.
 	msg = strings.Join(strings.Fields(msg), " ")
@@ -76,20 +84,31 @@ func (s *Service) listSessions(ctx context.Context) ([]sessionInfo, string, erro
 		if len(parts) > 2 {
 			path = parts[2]
 		}
-		lines = append(lines, fmt.Sprintf("%s | %s | %s", name, prog, path))
+		lines = append(lines, name+" | "+prog+" | "+path)
 		if tmuxSessionRe.MatchString(name) && !seen[name] {
 			seen[name] = true
 			sessions = append(sessions, sessionInfo{Name: name, Program: prog, Path: path})
 		}
 	}
-	return sessions, tidyPane(strings.Join(lines, "\n"), 3600), nil
+	// Truncate as plain text, so the cut never splits an entity, then format.
+	listing := tidyPane(strings.Join(lines, "\n"), 3600)
+	var b strings.Builder
+	for _, line := range strings.Split(listing, "\n") {
+		name, rest, _ := strings.Cut(line, " | ")
+		fmt.Fprintf(&b, "<code>%s</code>", Escape(name))
+		if rest != "" {
+			b.WriteString(" | " + Escape(rest))
+		}
+		b.WriteByte('\n')
+	}
+	return sessions, strings.TrimSuffix(b.String(), "\n"), nil
 }
 
 func (s *Service) sessionsCard(ctx context.Context) Reply {
 	sessions, listing, err := s.listSessions(ctx)
 	if err != nil {
 		return Reply{
-			Text: err.Error(),
+			Text: Escape(err.Error()),
 			Buttons: [][]Button{
 				{{Text: "Refresh", Data: "cmd:sessions"}, {Text: "Help", Data: "cmd:help"}},
 			},
@@ -97,7 +116,7 @@ func (s *Service) sessionsCard(ctx context.Context) Reply {
 	}
 	if len(sessions) == 0 {
 		return Reply{
-			Text: "No tmux sessions found.\nStart one on your host with: tmux new -s work",
+			Text: "<b>No tmux sessions found.</b>\nStart one on your host with: <code>tmux new -s work</code>",
 			Buttons: [][]Button{
 				{{Text: "Refresh", Data: "cmd:sessions"}},
 			},
@@ -121,7 +140,7 @@ func (s *Service) sessionsCard(ctx context.Context) Reply {
 		{Text: "Refresh", Data: "cmd:sessions"},
 	})
 	return Reply{
-		Text:    "tmux sessions (tap a session to attach):\n\n" + listing,
+		Text:    "<b>tmux sessions</b>\nTap a session to attach:\n\n" + listing,
 		Buttons: rows,
 	}
 }
@@ -134,29 +153,29 @@ func (s *Service) peek(ctx context.Context, arg string) string {
 	// The leading = pins the name to an exact match, because a bare -t name
 	// also matches a prefix (e.g. "a4" would hit "a440").
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
-		return err.Error()
+		return Escape(err.Error())
 	}
 	out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-"+strconv.Itoa(lines))
 	if err != nil {
-		return err.Error()
+		return Escape(err.Error())
 	}
-	return tidyPane(out, 3900)
+	return pre(tidyPane(out, 3900))
 }
 
 func (s *Service) authorizePane(ctx context.Context, name string) (string, string, bool) {
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
-		return "", err.Error(), false
+		return "", Escape(err.Error()), false
 	}
 	prog, err := s.Tmux(ctx, "display", "-p", "-t", name, "#{pane_current_command}")
 	if err != nil {
-		return "", err.Error(), false
+		return "", Escape(err.Error()), false
 	}
 	prog = strings.TrimSpace(prog)
 	via, ok := s.unlock.authorize(prog, s.agents, time.Now())
 	if !ok {
 		return prog, fmt.Sprintf(
-			"Refused: session %s is running %s. Send /unlock <6-digit code> first (unlocks for %d min).",
-			name, prog, s.cfg.UnlockMinutes,
+			"Refused: session %s is running %s. Send <code>/unlock &lt;code&gt;</code> first (unlocks for %d min).",
+			name, Escape(prog), s.cfg.UnlockMinutes,
 		), false
 	}
 	return prog + ":" + via, "", true
@@ -183,13 +202,13 @@ func (s *Service) send(ctx context.Context, arg string, quiet bool) string {
 		{"send-keys", "-t", name, "Enter"},
 	} {
 		if _, err := s.Tmux(ctx, argv...); err != nil {
-			return err.Error()
+			return Escape(err.Error())
 		}
 	}
 	if quiet {
 		return ""
 	}
-	return "Sent to " + name + ". Use /peek " + name + " to inspect output."
+	return "Sent to " + name + ". Use <code>/peek " + name + "</code> to inspect output."
 }
 
 // allowedQuickKeys restricts inline-button keys to a safe fixed set.
