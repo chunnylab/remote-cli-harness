@@ -84,7 +84,7 @@ func TestHandleClaimsOnlyItsOwnCommands(t *testing.T) {
 		t.Fatalf("unclaimed text ran tmux: %v", ran)
 	}
 
-	for _, text := range []string{"/sessions", "/ls", "/peek", "/peek x", "/attach", "/attach x", "/detach", "/close", "/active", "/send", "/send x hi", "/unlock", "/unlock 123456", "/lock"} {
+	for _, text := range []string{"/sessions", "/ls", "/peek", "/peek x", "/attach", "/attach x", "/close", "/active", "/send", "/send x hi", "/unlock", "/unlock 123456", "/lock"} {
 		reply, handled := s.Handle(ctx, Message{ChatID: 1, Text: text})
 		if !handled || reply.Text == "" {
 			t.Fatalf("%q: must be claimed with a reply, got %q %v", text, reply.Text, handled)
@@ -264,17 +264,17 @@ func TestAttachedTopicTypesDirectlyAndClearsOnDetachAndClose(t *testing.T) {
 		}
 	}
 
-	// /detach on topic 501 clears its stream message and unbinds topic 501 while keeping 502 live.
-	dr, ok := in(501, 23, "/detach")
-	if !ok || !strings.Contains(dr.Text, "Detached from api") {
-		t.Fatalf("/detach: got %+v %v", dr, ok)
+	// /close on topic 501 clears its stream message, deletes topic 501, and keeps 502 live.
+	dr, ok := in(501, 23, "/close")
+	if !ok || dr.Text != "" {
+		t.Fatalf("/close inside deleted topic must return empty reply, got %+v %v", dr, ok)
 	}
 	if s.ActiveCount() != 1 {
-		t.Fatalf("topic 502 must remain active after detaching 501, got %d", s.ActiveCount())
+		t.Fatalf("topic 502 must remain active after closing 501, got %d", s.ActiveCount())
 	}
-	// After detach, plain text in topic 501 must fall through (no longer bound).
+	// After /close, plain text in topic 501 must fall through (no longer bound).
 	if reply, handled := in(501, 24, "hello"); handled || reply.Text != "" {
-		t.Fatalf("after /detach plain text must not be sent to tmux, got %+v %v", reply, handled)
+		t.Fatalf("after /close plain text must not be sent to tmux, got %+v %v", reply, handled)
 	}
 
 	// /close on topic 502 detaches, clears the screen, and deletes the forum topic.
@@ -342,7 +342,7 @@ func TestEveryTextIsWellFormedHTML(t *testing.T) {
 		}
 		keep(reply.Text)
 	}
-	for _, data := range []string{"attach:nope", "key:api:C-c", "detach:999"} {
+	for _, data := range []string{"attach:nope", "key:api:C-c", "close:999"} {
 		reply, toast, _ := s.HandleCallback(ctx, Callback{ChatID: 1, Data: data})
 		keep(reply.Text)
 		keep(toast)

@@ -171,14 +171,8 @@ func (s *Service) HandleCallback(ctx context.Context, cb Callback) (reply Reply,
 			return Reply{Text: msg}, msg, true
 		}
 		return r, "Attached to " + session, true
-	case data == "detach:all":
-		return s.detach(ctx, cb.ChatID, cb.TopicID, "all", false), "Detached all sessions", true
-	case strings.HasPrefix(data, "detach:"):
-		topicID, err := strconv.ParseInt(strings.TrimPrefix(data, "detach:"), 10, 64)
-		if err != nil {
-			return Reply{}, "Invalid topic", true
-		}
-		return s.detachByTopic(ctx, cb.ChatID, cb.TopicID, topicID, false), "Detached", true
+	case data == "close:all":
+		return s.detach(ctx, cb.ChatID, cb.TopicID, "all", true), "Closed all sessions", true
 	case strings.HasPrefix(data, "close:"):
 		topicID, err := strconv.ParseInt(strings.TrimPrefix(data, "close:"), 10, 64)
 		if err != nil {
@@ -278,8 +272,6 @@ func (s *Service) command(ctx context.Context, chatID, threadID int64, text stri
 			}, true
 		}
 		return r, true
-	case "/detach":
-		return s.detach(ctx, chatID, threadID, arg, false), true
 	case "/close":
 		return s.detach(ctx, chatID, threadID, arg, true), true
 	case "/active":
@@ -324,8 +316,7 @@ func (s *Service) Help() string {
 	sort.Strings(programs)
 	body := "/sessions - List tmux sessions and attach with one tap (alias: /ls)\n" +
 		"/attach <session> - Attach live view (opens a dedicated topic in Forum groups)\n" +
-		"/detach [session|all] - Detach and clear the live screen (keeps tmux running)\n" +
-		"/close [session|all] - Detach and delete the session topic\n" +
+		"/close [session|all] - Close stream and delete the session topic (keeps tmux running)\n" +
 		"/active - Show all currently attached sessions\n" +
 		"/peek <session> [1-300] - Capture recent lines without attaching (default: 80)\n" +
 		"/send <session> <text> - Send one line and Enter to a session\n" +

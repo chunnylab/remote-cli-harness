@@ -158,9 +158,9 @@ Put the output in `TOTP_SECRET` in `~/.config/remote-cli-harness/.env`, then add
 1. Create a Telegram supergroup, enable **Topics**, add your bot as an administrator with **Manage Topics** and **Delete Messages** permissions, and add the group's Chat ID (via `/whoami`) to `TELEGRAM_ALLOWED_CHAT_IDS`.
 2. Send `/sessions` (or `/attach <session>`) in the main chat. The bot automatically creates a dedicated topic named after the session and streams its live screen there.
 3. Open that topic and type directly to send input to that `tmux` session. Prefix with `//` to forward a slash command (for example, `//compact` sends `/compact`).
-4. Tap **Detach** (`/detach`) to stop streaming and clear the live screen message, or tap **Close & Clear** (`/close`) to detach and delete the topic completely.
+4. Tap **Close & Clear** (`/close`) to stop streaming, clear the live screen message, and delete the topic completely (without killing the `tmux` session).
 
-If you use a private DM chat instead of a Forum group, `/attach <session>` streams directly in the main chat (or in `WATCH_TOPIC_ID` if set) and lets you type directly until you `/detach`.
+If you use a private DM chat instead of a Forum group, `/attach <session>` streams directly in the main chat (or in `WATCH_TOPIC_ID` if set) and lets you type directly until you `/close`.
 
 ## Manual installation
 
@@ -230,9 +230,8 @@ Then open Telegram and send `/start` or `/sessions` for interactive quick-action
 |---|---|
 | `/sessions` | Show an interactive card of all `tmux` sessions with one-tap attach buttons (alias: `/ls`) |
 | `/attach <session>` | Attach live screen view to `<session>` (creates a dedicated topic in Forum groups) |
-| `/detach [session\|all]` | Detach and clear the live screen message without killing the `tmux` session |
-| `/close [session\|all]` | Detach, clear the live screen, and delete the session topic |
-| `/active` | Show all currently attached live sessions with Detach and Close buttons |
+| `/close [session\|all]` | Stop streaming, clear the live screen, and delete the session topic (keeps `tmux` running) |
+| `/active` | Show all currently attached live sessions with Close buttons |
 | `/peek <session> [lines]` | Capture the last 1 to 300 lines from a session without attaching (default: 80) |
 | `/send <session> <text>` | Type a single line into `<session>` and press Enter (exits copy mode first) |
 | `/unlock <6-digit-code>` | Unlock input for non-harness panes for `UNLOCK_MINUTES` using your authenticator app |
@@ -246,7 +245,7 @@ While attached to a session:
 
 - **Direct typing**: Plain messages in that chat or topic go straight to the attached `tmux` session, and the bot deletes your message so the live screen stays pinned at the bottom.
 - **Slash commands**: Prefix with `//` to send a slash command to the agent inside `tmux` (for example, `//clear` sends `/clear`).
-- **Quick-action buttons**: Each live screen includes `Enter`, `y`, `Esc`, `Ctrl+C`, `Detach`, and `Close & Clear` buttons.
+- **Quick-action buttons**: Each live screen includes `Enter`, `y`, `Esc`, `Ctrl+C`, and `Close & Clear` buttons.
 - **Formatting**: Every message is sent as Telegram HTML. `/peek` and the live screen sit in a monospaced block so columns stay aligned, and the bot's own cards use bold titles and inline code. Telegram applies its 4096-character limit after parsing, so escaping `<`, `>`, and `&` in a capture costs nothing.
 - **Rate-limit handling**: Edits occur only when non-animation output changes (plus a 30-second heartbeat for spinners and timers), scale with the number of concurrent streams, and automatically honor Telegram HTTP 429 `retry_after` responses.
 

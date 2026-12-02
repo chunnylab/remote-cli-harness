@@ -170,7 +170,7 @@ func (w *watcher) start(parent context.Context, chatID, topic int64, session str
 	if old == nil && len(w.streams) >= maxConcurrentStreams {
 		w.mu.Unlock()
 		cancel()
-		return fmt.Errorf("Maximum of %d concurrent attached sessions reached. Detach one first with /detach or /active.", maxConcurrentStreams)
+		return fmt.Errorf("Maximum of %d concurrent attached sessions reached. Close one first with /close or /active.", maxConcurrentStreams)
 	}
 	entry := &streamEntry{
 		chatID:       chatID,
@@ -253,7 +253,6 @@ func liveButtons(session string, topicID int64) [][]Button {
 			{Text: "Ctrl+C", Data: "key:" + session + ":C-c"},
 		},
 		{
-			{Text: "Detach", Data: fmt.Sprintf("detach:%d", topicID)},
 			{Text: "Close & Clear", Data: fmt.Sprintf("close:%d", topicID)},
 		},
 	}
@@ -288,7 +287,7 @@ func (s *Service) attach(ctx context.Context, chatID, threadID int64, arg string
 			Text: fmt.Sprintf("Session %s is already attached in tab %q (topic %d).", name, name, existing.topicID),
 			Buttons: [][]Button{
 				{
-					{Text: "Detach " + name, Data: fmt.Sprintf("detach:%d", existing.topicID)},
+					{Text: "Close " + name, Data: fmt.Sprintf("close:%d", existing.topicID)},
 					{Text: "Active Streams", Data: "cmd:active"},
 				},
 			},
@@ -331,7 +330,7 @@ func (s *Service) attach(ctx context.Context, chatID, threadID int64, arg string
 			Buttons: [][]Button{
 				{
 					{Text: "Active Streams", Data: "cmd:active"},
-					{Text: "Detach " + name, Data: fmt.Sprintf("detach:%d", targetTopic)},
+					{Text: "Close " + name, Data: fmt.Sprintf("close:%d", targetTopic)},
 				},
 			},
 		}, nil
@@ -441,12 +440,11 @@ func (s *Service) activeCard() Reply {
 			fmt.Fprintf(&b, "- <code>%s</code> (main chat)\n", st.Session)
 		}
 		rows = append(rows, []Button{
-			{Text: "Detach " + st.Session, Data: fmt.Sprintf("detach:%d", st.TopicID)},
 			{Text: "Close " + st.Session, Data: fmt.Sprintf("close:%d", st.TopicID)},
 		})
 	}
 	rows = append(rows, []Button{
-		{Text: "Detach All", Data: "detach:all"},
+		{Text: "Close All", Data: "close:all"},
 		{Text: "Sessions", Data: "cmd:sessions"},
 	})
 	return Reply{

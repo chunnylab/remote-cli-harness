@@ -245,8 +245,7 @@ func botCommands() []tgBotCommand {
 	return []tgBotCommand{
 		{Command: "sessions", Description: "List tmux sessions and attach with one tap"},
 		{Command: "attach", Description: "Attach live view to a tmux session"},
-		{Command: "detach", Description: "Detach and clear the live screen"},
-		{Command: "close", Description: "Detach and delete the session topic"},
+		{Command: "close", Description: "Close stream and delete the session topic"},
 		{Command: "active", Description: "Show all currently attached sessions"},
 		{Command: "peek", Description: "Capture recent lines without attaching"},
 		{Command: "send", Description: "Send one line of input to a session"},
