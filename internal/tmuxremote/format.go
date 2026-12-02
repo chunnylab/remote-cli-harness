@@ -132,8 +132,21 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 
 func classifyPreLines(lines [][]styledChar) []bool {
 	flags := make([]bool, len(lines))
+	deepIndent := make([]bool, len(lines))
 	for i, line := range lines {
-		flags[i] = isPreLine(line)
+		flags[i], deepIndent[i] = isPreLine(line)
+	}
+	// Promote deeply indented lines (>=9 spaces) only when adjacent to a <pre> block;
+	// isolated deeply indented lines are centered UI text (e.g. compaction banners).
+	for pass := 0; pass < 2; pass++ {
+		for i := range lines {
+			if !deepIndent[i] || flags[i] {
+				continue
+			}
+			if (i > 0 && flags[i-1]) || (i+1 < len(lines) && flags[i+1]) {
+				flags[i] = true
+			}
+		}
 	}
 	// Keep single blank lines inside a <pre> block when both neighbors are <pre>.
 	for i := 1; i < len(lines)-1; i++ {
@@ -144,14 +157,16 @@ func classifyPreLines(lines [][]styledChar) []bool {
 	return flags
 }
 
-func isPreLine(line []styledChar) bool {
+func isPreLine(line []styledChar) (isPre bool, isDeepIndent bool) {
 	if len(line) == 0 {
-		return false
+		return false, false
 	}
 	leadingSpaces := 0
+	hasTab := false
 	for _, ch := range line {
 		if ch.r == '\t' {
-			return true
+			hasTab = true
+			break
 		}
 		if ch.r == ' ' {
 			leadingSpaces++
@@ -159,29 +174,54 @@ func isPreLine(line []styledChar) bool {
 		}
 		break
 	}
-	if leadingSpaces >= 4 {
-		return true
-	}
 
 	var raw strings.Builder
 	for _, ch := range line {
-		if strings.ContainsRune("│┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬║", ch.r) {
-			return true
-		}
 		raw.WriteRune(ch.r)
 	}
 	trimmed := strings.TrimSpace(raw.String())
-	if strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2 {
-		return true
+	if trimmed == "" {
+		return false, false
+	}
+
+	if isTableOrBoxLine(trimmed) {
+		return true, false
 	}
 	if strings.HasPrefix(trimmed, "@@ ") || strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "--- ") {
-		return true
+		return true, false
+	}
+	if isBulletLine(trimmed) {
+		return false, false
+	}
+	if hasTab || (leadingSpaces >= 4 && leadingSpaces <= 8) {
+		return true, false
+	}
+	if leadingSpaces >= 9 {
+		return false, true
+	}
+	return false, false
+}
+
+func isBulletLine(trimmed string) bool {
+	for _, p := range []string{"• ", "◦ ", "▸ ", "- ", "* ", "+ "} {
+		if strings.HasPrefix(trimmed, p) {
+			return true
+		}
 	}
 	return false
 }
 
-// tidyProseLine shortens wide terminal dividers so they do not wrap on narrow
-// screens and collapses huge internal column-padding gaps to two spaces.
+func isTableOrBoxLine(trimmed string) bool {
+	const boxRunes = "│┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬║"
+	for _, r := range trimmed {
+		return strings.ContainsRune(boxRunes, r) || (strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2)
+	}
+	return false
+}
+
+// tidyProseLine shortens wide terminal dividers (standalone or inline), trims
+// centered-banner leading padding, and collapses huge internal column-padding
+// gaps to two spaces.
 func tidyProseLine(line []styledChar) []styledChar {
 	if len(line) == 0 {
 		return line
@@ -195,27 +235,50 @@ func tidyProseLine(line []styledChar) []styledChar {
 		return out
 	}
 
-	// Collapse internal runs of 4+ spaces into 2 spaces.
+	// Trim leading padding of 4+ spaces on non-<pre> lines (e.g. centered banners).
+	leadingSpaces := 0
+	for leadingSpaces < len(line) && line[leadingSpaces].r == ' ' {
+		leadingSpaces++
+	}
+	if leadingSpaces >= 4 {
+		line = line[leadingSpaces:]
+	}
+
+	// Shorten inline horizontal divider runs (6+ of ─/━/═) to 4 chars, and
+	// collapse internal runs of 4+ spaces into 2 spaces.
 	out := make([]styledChar, 0, len(line))
 	seenNonSpace := false
 	for i := 0; i < len(line); {
-		if line[i].r != ' ' {
-			seenNonSpace = true
-			out = append(out, line[i])
-			i++
+		r := line[i].r
+		if r == ' ' {
+			j := i + 1
+			for j < len(line) && line[j].r == ' ' {
+				j++
+			}
+			if seenNonSpace && j-i >= 4 {
+				out = append(out, line[i], line[i+1])
+			} else {
+				out = append(out, line[i:j]...)
+			}
+			i = j
 			continue
 		}
-		j := i + 1
-		for j < len(line) && line[j].r == ' ' {
-			j++
+		seenNonSpace = true
+		if strings.ContainsRune("─━═", r) {
+			j := i + 1
+			for j < len(line) && line[j].r == r {
+				j++
+			}
+			if j-i >= 6 {
+				out = append(out, line[i:i+4]...)
+			} else {
+				out = append(out, line[i:j]...)
+			}
+			i = j
+			continue
 		}
-		run := j - i
-		if seenNonSpace && run >= 4 {
-			out = append(out, line[i], line[i+1])
-		} else {
-			out = append(out, line[i:j]...)
-		}
-		i = j
+		out = append(out, line[i])
+		i++
 	}
 	return out
 }

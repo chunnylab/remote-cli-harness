@@ -51,3 +51,23 @@ func TestRenderScreenTidiesDividersAndWrapsOnlyCodeOrBoxes(t *testing.T) {
 		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
 	}
 }
+
+func TestRenderScreenKeepsCenteredBannersAndInlineBoxCharsAsProse(t *testing.T) {
+	raw := strings.Join([]string{
+		strings.Repeat("─", 40) + " Conversation compacted " + strings.Repeat("─", 40),
+		"                350 steps summarized · took 22s",
+		"  หรือกรอบ box-drawing แนวตั้ง (│, ┌, ╭ ฯลฯ) ยังเป็นข้อความปกติ",
+		"│ col1 │ col2 │",
+	}, "\n")
+
+	_, htmlBody := renderScreen(raw, 3600)
+	want := strings.Join([]string{
+		"──── Conversation compacted ────",
+		"350 steps summarized · took 22s",
+		"  หรือกรอบ box-drawing แนวตั้ง (│, ┌, ╭ ฯลฯ) ยังเป็นข้อความปกติ",
+		"<pre>│ col1 │ col2 │</pre>",
+	}, "\n")
+	if htmlBody != want {
+		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
+	}
+}
