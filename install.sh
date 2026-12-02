@@ -16,6 +16,7 @@ SERVICE_FILE="$SERVICE_DIR/remote-cli-harness.service"
 NON_INTERACTIVE=0
 NO_SYSTEMD=0
 UNINSTALL=0
+PURGE=0
 
 usage() {
   cat <<'EOF'
@@ -25,6 +26,7 @@ Options:
   --non-interactive   Skip interactive .env prompts (use existing .env or template)
   --no-systemd        Skip installing and starting the systemd user service
   --uninstall         Stop service and remove installed binary (keeps ~/.config/remote-cli-harness)
+  --purge             With --uninstall, also remove ~/.config/remote-cli-harness for a clean state
   -h, --help          Show this help message
 
 Environment overrides:
@@ -38,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --no-systemd)      NO_SYSTEMD=1; shift ;;
     --uninstall)       UNINSTALL=1; shift ;;
+    --purge)           PURGE=1; shift ;;
     -h|--help)         usage; exit 0 ;;
     *)                 echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -58,7 +61,12 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   rm -f "$BIN_PATH"
   rmdir "$INSTALL_DIR" 2>/dev/null || true
   info "Removed binary at $BIN_PATH."
-  info "Config kept at $CONFIG_DIR (remove manually if no longer needed)."
+  if [[ "$PURGE" -eq 1 ]]; then
+    rm -rf "$CONFIG_DIR"
+    info "Removed config at $CONFIG_DIR."
+  else
+    info "Config kept at $CONFIG_DIR (pass --purge to remove it too)."
+  fi
   exit 0
 fi
 
