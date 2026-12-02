@@ -132,6 +132,11 @@ func TestSendKeyEnforcesUnlockGuard(t *testing.T) {
 	if got := typed(*agentCalls); strings.Join(flatten(got), ";") != strings.Join(flatten(want), ";") {
 		t.Fatalf("quick key sequence:\n got %v\nwant %v", got, want)
 	}
+	for _, arrow := range []string{"Up", "Down", "Left", "Right"} {
+		if msg, err := s.sendKey(context.Background(), "main", arrow); err != nil || !strings.Contains(msg, "Sent "+arrow+" to main") {
+			t.Fatalf("arrow key %s failed: %q %v", arrow, msg, err)
+		}
+	}
 }
 
 func flatten(calls [][]string) []string {

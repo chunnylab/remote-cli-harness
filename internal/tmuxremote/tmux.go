@@ -219,6 +219,10 @@ var allowedQuickKeys = map[string][]string{
 	"y":      {"y", "Enter"},
 	"Escape": {"Escape"},
 	"C-c":    {"C-c"},
+	"Up":     {"Up"},
+	"Down":   {"Down"},
+	"Left":   {"Left"},
+	"Right":  {"Right"},
 }
 
 // sendKey sends a single allowlisted control key to a session through the same

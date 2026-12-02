@@ -253,6 +253,12 @@ func liveButtons(session string, topicID int64) [][]Button {
 			{Text: "Ctrl+C", Data: "key:" + session + ":C-c"},
 		},
 		{
+			{Text: "↑", Data: "key:" + session + ":Up"},
+			{Text: "↓", Data: "key:" + session + ":Down"},
+			{Text: "←", Data: "key:" + session + ":Left"},
+			{Text: "→", Data: "key:" + session + ":Right"},
+		},
+		{
 			{Text: "Close & Clear", Data: fmt.Sprintf("close:%d", topicID)},
 		},
 	}
