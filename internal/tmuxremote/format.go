@@ -96,7 +96,7 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 	}
 	plain = pb.String()
 
-	preFlags := classifyPreLines(lines)
+	kinds := classifyBlocks(lines)
 
 	var hb strings.Builder
 	if prefix != "" {
@@ -105,29 +105,184 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 		hb.WriteString("</i>\n")
 	}
 
-	inPre := false
-	for i, line := range lines {
-		wantPre := preFlags[i]
-		if !wantPre && inPre {
+	curKind := blockProse
+	closeBlock := func(k blockKind) {
+		switch k {
+		case blockPre:
 			hb.WriteString("</pre>")
-			inPre = false
+		case blockDiff:
+			hb.WriteString("</code></pre>")
+		case blockPrompt, blockExpandable:
+			hb.WriteString("</blockquote>")
 		}
-		if i > 0 {
+	}
+	openBlock := func(k blockKind) {
+		switch k {
+		case blockPre:
+			hb.WriteString("<pre>")
+		case blockDiff:
+			hb.WriteString(`<pre><code class="language-diff">`)
+		case blockPrompt:
+			hb.WriteString("<blockquote>")
+		case blockExpandable:
+			hb.WriteString("<blockquote expandable>")
+		}
+	}
+
+	wroteAny := false
+	for i, line := range lines {
+		k := kinds[i]
+		if k == blockSkip {
+			continue
+		}
+		if k != curKind {
+			closeBlock(curKind)
+		}
+		if wroteAny {
 			hb.WriteByte('\n')
 		}
-		if wantPre && !inPre {
-			hb.WriteString("<pre>")
-			inPre = true
+		if k != curKind {
+			openBlock(k)
+			curKind = k
 		}
-		if !wantPre {
+		wroteAny = true
+		if k != blockPre && k != blockDiff {
 			line = tidyProseLine(line)
 		}
-		renderStyledLine(&hb, line)
+		renderStyledLine(&hb, line, k != blockPre && k != blockDiff)
 	}
-	if inPre {
-		hb.WriteString("</pre>")
-	}
+	closeBlock(curKind)
 	return plain, hb.String()
+}
+
+type blockKind int
+
+const (
+	blockProse blockKind = iota
+	blockPre
+	blockDiff
+	blockPrompt
+	blockExpandable
+	blockSkip
+)
+
+func classifyBlocks(lines [][]styledChar) []blockKind {
+	preFlags := classifyPreLines(lines)
+	kinds := make([]blockKind, len(lines))
+	isLog := make([]bool, len(lines))
+
+	for i, line := range lines {
+		if preFlags[i] {
+			kinds[i] = blockPre
+			continue
+		}
+		s := linePlainString(line)
+		trimmed := strings.TrimSpace(s)
+		if isPromptLine(trimmed) {
+			kinds[i] = blockPrompt
+			continue
+		}
+		if isLogLine(trimmed) {
+			isLog[i] = true
+		}
+	}
+
+	// Mark diff <pre> runs with blockDiff.
+	for i := 0; i < len(lines); {
+		if kinds[i] != blockPre {
+			i++
+			continue
+		}
+		j := i
+		hasDiff := false
+		for j < len(lines) && kinds[j] == blockPre {
+			trimmed := strings.TrimSpace(linePlainString(lines[j]))
+			if strings.HasPrefix(trimmed, "@@ ") || strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "--- ") || strings.HasPrefix(trimmed, "diff --git ") {
+				hasDiff = true
+			}
+			j++
+		}
+		if hasDiff {
+			for k := i; k < j; k++ {
+				kinds[k] = blockDiff
+			}
+		}
+		i = j
+	}
+
+	// Collapse 3+ consecutive thought/tool log lines into <blockquote expandable>.
+	for i := 0; i < len(lines); {
+		if !isLog[i] {
+			i++
+			continue
+		}
+		j := i
+		count := 0
+		for j < len(lines) && (isLog[j] || (len(lines[j]) == 0 && j+1 < len(lines) && isLog[j+1])) {
+			if isLog[j] {
+				count++
+			}
+			j++
+		}
+		if count >= 3 {
+			for k := i; k < j; k++ {
+				kinds[k] = blockExpandable
+			}
+		}
+		i = j
+	}
+
+	// Omit redundant standalone divider lines immediately wrapping a <blockquote> prompt.
+	for i, line := range lines {
+		if kinds[i] != blockProse {
+			continue
+		}
+		if _, ok := dividerRune(line); !ok {
+			continue
+		}
+		if (i > 0 && kinds[i-1] == blockPrompt) || (i+1 < len(lines) && kinds[i+1] == blockPrompt) {
+			kinds[i] = blockSkip
+		}
+	}
+
+	return kinds
+}
+
+func linePlainString(line []styledChar) string {
+	var b strings.Builder
+	for _, ch := range line {
+		b.WriteRune(ch.r)
+	}
+	return b.String()
+}
+
+func isPromptLine(trimmed string) bool {
+	return trimmed == ">" || trimmed == "❯" || strings.HasPrefix(trimmed, "> ") || strings.HasPrefix(trimmed, "❯ ")
+}
+
+func isLogLine(trimmed string) bool {
+	for _, p := range []string{
+		"◦ Thought",
+		"▸ Thought",
+		"• Ran ",
+		"• Explored ",
+		"• Edited ",
+		"• Read ",
+		"• Created ",
+		"• Updated ",
+		"• Deleted ",
+		"• Searched ",
+		"• Bash(",
+		"● Bash(",
+		"● Read(",
+		"● Edit(",
+		"● Write(",
+	} {
+		if strings.HasPrefix(trimmed, p) {
+			return true
+		}
+	}
+	return strings.HasPrefix(trimmed, "... ") && strings.Contains(trimmed, "more action")
 }
 
 func classifyPreLines(lines [][]styledChar) []bool {
@@ -303,7 +458,7 @@ func dividerRune(line []styledChar) (rune, bool) {
 	return char, count >= 8
 }
 
-func renderStyledLine(hb *strings.Builder, line []styledChar) {
+func renderStyledLine(hb *strings.Builder, line []styledChar, inlineCode bool) {
 	var active textStyle
 	closeTags := func() {
 		if active.link != "" {
@@ -360,12 +515,34 @@ func renderStyledLine(hb *strings.Builder, line []styledChar) {
 		}
 		if st.link != "" {
 			hb.WriteString(Escape(seg.String()))
+		} else if inlineCode && st == (textStyle{}) {
+			hb.WriteString(renderProseSegment(seg.String()))
 		} else {
 			hb.WriteString(linkifyHTML(seg.String()))
 		}
 		i = j
 	}
 	closeTags()
+}
+
+var inlineCodeRe = regexp.MustCompile("`([^`\n]+)`")
+
+func renderProseSegment(s string) string {
+	matches := inlineCodeRe.FindAllStringSubmatchIndex(s, -1)
+	if len(matches) == 0 {
+		return linkifyHTML(s)
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		b.WriteString(linkifyHTML(s[last:m[0]]))
+		b.WriteString("<code>")
+		b.WriteString(Escape(s[m[2]:m[3]]))
+		b.WriteString("</code>")
+		last = m[1]
+	}
+	b.WriteString(linkifyHTML(s[last:]))
+	return b.String()
 }
 
 func escapeAttr(s string) string {
