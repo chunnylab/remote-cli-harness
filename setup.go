@@ -556,9 +556,14 @@ func (s *setupIO) run(ctx context.Context, envPath string) error {
 	fmt.Fprintf(s.out, "\nSaved configuration to %s (mode 0600).\n", envPath)
 
 	if generatedTOTP != "" {
+		uri := fmt.Sprintf("otpauth://totp/remote-cli-harness?secret=%s&issuer=remote-cli-harness", generatedTOTP)
 		fmt.Fprintln(s.out, "\nAdd this TOTP secret to your authenticator app (Google Authenticator, 1Password, Bitwarden, Authy):")
 		fmt.Fprintf(s.out, "  Secret: %s\n", generatedTOTP)
-		fmt.Fprintf(s.out, "  URI:    otpauth://totp/remote-cli-harness?secret=%s&issuer=remote-cli-harness\n", generatedTOTP)
+		fmt.Fprintf(s.out, "  URI:    %s\n", uri)
+		if qr, err := renderTerminalQR(uri); err == nil {
+			fmt.Fprintln(s.out, "")
+			fmt.Fprintln(s.out, qr)
+		}
 	}
 
 	// Offer to restart systemd user service
