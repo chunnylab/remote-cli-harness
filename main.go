@@ -169,10 +169,16 @@ func main() {
 		log.Fatal("TELEGRAM_BOT_TOKEN is required (run 'remote-cli-harness setup' or set in ~/.config/remote-cli-harness/.env)")
 	}
 
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.IdleConnTimeout = 15 * time.Second
+
 	app := &App{
-		cfg:        cfg,
-		httpClient: &http.Client{Timeout: 45 * time.Second},
-		startTime:  time.Now(),
+		cfg: cfg,
+		httpClient: &http.Client{
+			Timeout:   45 * time.Second,
+			Transport: tr,
+		},
+		startTime: time.Now(),
 	}
 	remote, err := newRemote(cfg, app)
 	if err != nil {
@@ -356,12 +362,25 @@ func (a *App) Delete(ctx context.Context, chatID, messageID int64) error {
 }
 
 func (a *App) CreateTopic(ctx context.Context, chatID int64, name string) (int64, error) {
-	data, err := a.tgAPI(ctx, "createForumTopic", map[string]any{
-		"chat_id": chatID,
-		"name":    name,
-	})
-	if err != nil {
-		return 0, err
+	var data []byte
+	var err error
+	for attempt := range 3 {
+		data, err = a.tgAPI(ctx, "createForumTopic", map[string]any{
+			"chat_id": chatID,
+			"name":    name,
+		})
+		if err == nil {
+			break
+		}
+		// Do not retry 4xx API errors (for example missing Manage Topics permission).
+		if strings.Contains(err.Error(), "HTTP 4") || ctx.Err() != nil || attempt == 2 {
+			return 0, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 	var resp struct {
 		Result struct {
