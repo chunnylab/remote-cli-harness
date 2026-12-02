@@ -288,8 +288,8 @@ func TestAttachedTopicTypesDirectlyAndClearsOnDetachAndClose(t *testing.T) {
 	tg.mu.Lock()
 	deletedTopics := fmt.Sprint(tg.deletedTopics)
 	tg.mu.Unlock()
-	if deletedTopics != "[502]" {
-		t.Fatalf("expected topic 502 to be deleted, got %s", deletedTopics)
+	if deletedTopics != "[501 502]" {
+		t.Fatalf("expected topics 501 and 502 to be deleted, got %s", deletedTopics)
 	}
 }
 
