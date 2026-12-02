@@ -491,20 +491,7 @@ func (a *App) sendReply(ctx context.Context, chatID int64, reply tmuxremote.Repl
 	if reply.Text == "" {
 		return nil
 	}
-	// Replies stay under Telegram's 4096 characters, and splitting one would
-	// cut through an HTML entity.
-	payload := map[string]any{
-		"chat_id":    chatID,
-		"text":       reply.Text,
-		"parse_mode": "HTML",
-	}
-	if topic := replyTopic(ctx); topic != 0 {
-		payload["message_thread_id"] = topic
-	}
-	if markup := inlineKeyboardMarkup(reply.Buttons); markup != nil {
-		payload["reply_markup"] = markup
-	}
-	if _, err := a.tgAPI(ctx, "sendMessage", payload); err != nil {
+	if _, err := a.Send(ctx, chatID, replyTopic(ctx), reply.Text, reply.Buttons); err != nil {
 		log.Printf("sendMessage error: %v", err)
 		return err
 	}
