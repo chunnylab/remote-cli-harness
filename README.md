@@ -238,6 +238,7 @@ Then open Telegram and send `/start` or `/sessions` for interactive quick-action
 | `/unlock <6-digit-code>` | Unlock input for non-harness panes for `UNLOCK_MINUTES` using your authenticator app |
 | `/lock` | Re-lock non-harness panes immediately |
 | `/whoami` | Show the current Chat ID and Topic ID |
+| `/clear` | Delete recent messages in the current chat or topic (use `//clear` to send `/clear` to the agent) |
 | `/status` | Show uptime, memory usage, active streams, and configured harnesses |
 | `/help` | Show the interactive command card |
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -122,5 +124,63 @@ func TestBotCommandsAndInlineMarkup(t *testing.T) {
 	}
 	if inlineKeyboardMarkup(nil) != nil {
 		t.Fatal("empty buttons must produce nil markup")
+	}
+}
+
+func TestClearCommandDeletesTrackedMessages(t *testing.T) {
+	var deletedIDs []int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":200}}`))
+		case strings.HasSuffix(r.URL.Path, "/deleteMessages"):
+			var req struct {
+				MessageIDs []int64 `json:"message_ids"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			deletedIDs = append(deletedIDs, req.MessageIDs...)
+			_, _ = w.Write([]byte(`{"ok":true,"result":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := &Config{
+		TelegramToken:  "123:TEST",
+		AllowedChatIDs: map[int64]bool{-1001: true},
+		SayPrograms:    []string{"claude"},
+	}
+	app := &App{
+		cfg:        cfg,
+		httpClient: srv.Client(),
+		apiBase:    srv.URL,
+	}
+	remote, err := newRemote(cfg, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.remote = remote
+
+	ctx := context.Background()
+	app.onTelegramMessage(ctx, &tgMessage{
+		MessageID: 100,
+		Chat:      struct{ ID int64 `json:"id"` }{ID: -1001},
+		Text:      "/whoami",
+	})
+	app.onTelegramMessage(ctx, &tgMessage{
+		MessageID:       300,
+		MessageThreadID: 55,
+		Chat:            struct{ ID int64 `json:"id"` }{ID: -1001},
+		Text:            "other topic",
+	})
+	app.onTelegramMessage(ctx, &tgMessage{
+		MessageID: 101,
+		Chat:      struct{ ID int64 `json:"id"` }{ID: -1001},
+		Text:      "/clear",
+	})
+
+	if len(deletedIDs) != 3 || deletedIDs[0] != 100 || deletedIDs[1] != 200 || deletedIDs[2] != 101 {
+		t.Fatalf("expected deleted IDs [100 200 101], got %v", deletedIDs)
 	}
 }

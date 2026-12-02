@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -32,11 +33,19 @@ type Config struct {
 	WatchTopicID   int64
 }
 
+type chatTopicKey struct {
+	chatID  int64
+	topicID int64
+}
+
 type App struct {
 	cfg        *Config
 	httpClient *http.Client
+	apiBase    string
 	startTime  time.Time
 	remote     *tmuxremote.Service
+	msgMu      sync.Mutex
+	msgHist    map[chatTopicKey][]int64
 }
 
 func loadEnvFile(path string) {
@@ -245,6 +254,7 @@ func botCommands() []tgBotCommand {
 		{Command: "lock", Description: "Re-lock shell input immediately"},
 		{Command: "status", Description: "Show uptime, memory, and harnesses"},
 		{Command: "whoami", Description: "Show current Chat ID and Topic ID"},
+		{Command: "clear", Description: "Delete recent messages in this chat or topic"},
 		{Command: "help", Description: "Show commands and quick actions"},
 	}
 }
@@ -281,7 +291,11 @@ func inlineKeyboardMarkup(buttons [][]tmuxremote.Button) map[string]any {
 }
 
 func (a *App) tgAPI(ctx context.Context, method string, payload any) ([]byte, error) {
-	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/%s", a.cfg.TelegramToken, method)
+	base := a.apiBase
+	if base == "" {
+		base = "https://api.telegram.org"
+	}
+	endpoint := fmt.Sprintf("%s/bot%s/%s", strings.TrimRight(base, "/"), a.cfg.TelegramToken, method)
 	var body io.Reader
 	if payload != nil {
 		b, err := json.Marshal(payload)
@@ -336,6 +350,7 @@ func (a *App) Send(ctx context.Context, chatID, threadID int64, text string, but
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return 0, err
 	}
+	a.trackMessage(chatID, threadID, resp.Result.MessageID)
 	return resp.Result.MessageID, nil
 }
 
@@ -351,6 +366,52 @@ func (a *App) Edit(ctx context.Context, chatID, messageID int64, text string, bu
 	}
 	_, err := a.tgAPI(ctx, "editMessageText", payload)
 	return err
+}
+
+func (a *App) trackMessage(chatID, topicID, msgID int64) {
+	if msgID == 0 {
+		return
+	}
+	const maxTracked = 200
+	key := chatTopicKey{chatID: chatID, topicID: topicID}
+	a.msgMu.Lock()
+	defer a.msgMu.Unlock()
+	if a.msgHist == nil {
+		a.msgHist = make(map[chatTopicKey][]int64)
+	}
+	ids := a.msgHist[key]
+	if len(ids) > 0 && ids[len(ids)-1] == msgID {
+		return
+	}
+	ids = append(ids, msgID)
+	if len(ids) > maxTracked {
+		ids = ids[len(ids)-maxTracked:]
+	}
+	a.msgHist[key] = ids
+}
+
+func (a *App) clearChat(ctx context.Context, chatID, topicID int64) {
+	key := chatTopicKey{chatID: chatID, topicID: topicID}
+	a.msgMu.Lock()
+	ids := a.msgHist[key]
+	delete(a.msgHist, key)
+	a.msgMu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	// Telegram deleteMessages accepts up to 100 message IDs per call.
+	for i := 0; i < len(ids); i += 100 {
+		end := min(i+100, len(ids))
+		chunk := ids[i:end]
+		if _, err := a.tgAPI(ctx, "deleteMessages", map[string]any{
+			"chat_id":     chatID,
+			"message_ids": chunk,
+		}); err != nil {
+			for _, id := range chunk {
+				_ = a.Delete(ctx, chatID, id)
+			}
+		}
+	}
 }
 
 func (a *App) Delete(ctx context.Context, chatID, messageID int64) error {
@@ -570,6 +631,7 @@ func (a *App) welcomeCard() tmuxremote.Reply {
 			"\n\n<b>Bot commands</b>\n" +
 			"<code>/status</code> - Show uptime, memory, active streams, and harnesses\n" +
 			"<code>/whoami</code> - Show current Chat ID and Topic ID\n" +
+			"<code>/clear</code> - Delete recent messages in this chat or topic (use <code>//clear</code> for tmux)\n" +
 			"<code>/help</code> - Show this command card",
 		Buttons: [][]tmuxremote.Button{
 			{
@@ -633,8 +695,13 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 		log.Printf("Blocked unauthorized chat_id=%d", chatID)
 		return
 	}
+	a.trackMessage(chatID, msg.MessageThreadID, msg.MessageID)
 	if norm == "/whoami" {
 		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{Text: whoamiReply(chatID, msg.MessageThreadID, false)})
+		return
+	}
+	if norm == "/clear" {
+		a.clearChat(ctx, chatID, msg.MessageThreadID)
 		return
 	}
 
