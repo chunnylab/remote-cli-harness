@@ -114,53 +114,16 @@ set_env_var() {
   mv "$tmp" "$file"
 }
 
-generate_totp_secret() {
-  if command -v python3 >/dev/null 2>&1; then
-    python3 -c "import secrets,base64;print(base64.b32encode(secrets.token_bytes(20)).decode())"
-  elif command -v openssl >/dev/null 2>&1 && command -v base32 >/dev/null 2>&1; then
-    openssl rand 20 | base32 | tr -d '=\n'
-  else
-    return 1
-  fi
-}
-
-GENERATED_TOTP=""
 if [[ ! -f "$ENV_FILE" ]]; then
   cp "$SCRIPT_DIR/.env.example" "$ENV_FILE"
   chmod 600 "$ENV_FILE"
-  info "Created $ENV_FILE from .env.example"
+  info "Created $ENV_FILE from .env.example (SAY_PROGRAMS=* by default)"
 
   if [[ "$NON_INTERACTIVE" -eq 0 && -t 0 ]]; then
     echo ""
-    echo "Configure Telegram access for your tmux CLI harnesses (press Enter to skip optional fields):"
-
-    read -r -p "Telegram Bot Token (from @BotFather): " INPUT_TOKEN
+    read -r -p "Telegram Bot Token (from @BotFather, or Enter to configure later): " INPUT_TOKEN
     if [[ -n "$INPUT_TOKEN" ]]; then
       set_env_var "$ENV_FILE" "TELEGRAM_BOT_TOKEN" "$INPUT_TOKEN"
-    fi
-
-    read -r -p "Allowed Telegram Chat ID(s), comma-separated (leave empty to use /whoami): " INPUT_CHATS
-    if [[ -n "$INPUT_CHATS" ]]; then
-      set_env_var "$ENV_FILE" "TELEGRAM_ALLOWED_CHAT_IDS" "$INPUT_CHATS"
-    fi
-
-    read -r -p "Harness programs allowed without /unlock [claude,agy]: " INPUT_PROGS
-    if [[ -n "$INPUT_PROGS" ]]; then
-      set_env_var "$ENV_FILE" "SAY_PROGRAMS" "$INPUT_PROGS"
-    fi
-
-    read -r -p "Generate a TOTP secret for /unlock (MFA for plain shells)? [Y/n]: " INPUT_GEN_TOTP
-    if [[ -z "$INPUT_GEN_TOTP" || "$INPUT_GEN_TOTP" =~ ^[Yy]$ ]]; then
-      if GENERATED_TOTP="$(generate_totp_secret)"; then
-        set_env_var "$ENV_FILE" "TOTP_SECRET" "$GENERATED_TOTP"
-      else
-        warn "Could not generate TOTP secret automatically (need python3 or openssl+base32)."
-      fi
-    fi
-
-    read -r -p "Fallback Topic ID for /attach (optional, leave empty for auto/main chat): " INPUT_TOPIC
-    if [[ -n "$INPUT_TOPIC" ]]; then
-      set_env_var "$ENV_FILE" "WATCH_TOPIC_ID" "$INPUT_TOPIC"
     fi
     echo ""
   fi
@@ -170,6 +133,7 @@ fi
 
 # 4. Install systemd user service on Linux
 SYSTEMD_INSTALLED=0
+SERVICE_STARTED=0
 if [[ "$NO_SYSTEMD" -eq 0 ]] && command -v systemctl >/dev/null 2>&1; then
   if systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$SERVICE_DIR"
@@ -197,6 +161,7 @@ EOF
     TOKEN_VALUE="$(grep -E '^TELEGRAM_BOT_TOKEN=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
     if [[ -n "$TOKEN_VALUE" ]]; then
       systemctl --user restart remote-cli-harness.service
+      SERVICE_STARTED=1
       info "Started remote-cli-harness.service"
     else
       warn "TELEGRAM_BOT_TOKEN is empty in $ENV_FILE; service was enabled but not started."
@@ -206,16 +171,24 @@ EOF
   fi
 fi
 
-# 5. Summary and next steps
+# 5. Handshake: capture allowed Chat ID once the bot service is live
+if [[ "$NON_INTERACTIVE" -eq 0 && -t 0 && "$SERVICE_STARTED" -eq 1 ]]; then
+  CURRENT_CHATS="$(grep -E '^TELEGRAM_ALLOWED_CHAT_IDS=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
+  if [[ -z "$CURRENT_CHATS" ]]; then
+    echo ""
+    echo "Bot service is running and ready for handshake."
+    read -r -p "Send /whoami to your bot on Telegram, then paste the Chat ID here (or Enter to set later): " INPUT_CHATS
+    if [[ -n "$INPUT_CHATS" ]]; then
+      set_env_var "$ENV_FILE" "TELEGRAM_ALLOWED_CHAT_IDS" "$INPUT_CHATS"
+      systemctl --user restart remote-cli-harness.service
+      info "Saved TELEGRAM_ALLOWED_CHAT_IDS and restarted remote-cli-harness.service."
+    fi
+  fi
+fi
+
+# 6. Summary and next steps
 echo ""
 info "Installation complete."
-if [[ -n "$GENERATED_TOTP" ]]; then
-  echo ""
-  echo "TOTP secret saved to $ENV_FILE."
-  echo "Add this key to your authenticator app (Google Authenticator, 1Password, Bitwarden, Authy):"
-  echo "  Secret: $GENERATED_TOTP"
-  echo "  URI:    otpauth://totp/remote-cli-harness?secret=$GENERATED_TOTP&issuer=remote-cli-harness"
-fi
 
 echo ""
 echo "Next steps:"

@@ -41,7 +41,7 @@ type unlockState struct {
 func (u *unlockState) authorize(prog string, agents map[string]bool, now time.Time) (via string, ok bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if agents[prog] {
+	if agents["*"] || agents[prog] {
 		return "agent", true
 	}
 	if now.Before(u.until) {

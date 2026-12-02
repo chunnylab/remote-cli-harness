@@ -441,7 +441,7 @@ func (s *setupIO) run(ctx context.Context, envPath string) error {
 	// 3. Allowed Harness Programs
 	curProgs := vals["SAY_PROGRAMS"]
 	if curProgs == "" {
-		curProgs = "claude,agy"
+		curProgs = "*"
 	}
 	if s.detectTmux != nil {
 		if progs := s.detectTmux(ctx); len(progs) > 0 {

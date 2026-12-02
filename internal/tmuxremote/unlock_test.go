@@ -79,6 +79,17 @@ func TestUnlockWithoutSecret(t *testing.T) {
 	}
 }
 
+func TestUnlockWildcardAllowsAllPrograms(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	u := &unlockState{}
+	agents := map[string]bool{"*": true}
+	for _, prog := range []string{"claude", "bash", "zsh", "codex"} {
+		if via, ok := u.authorize(prog, agents, now); !ok || via != "agent" {
+			t.Fatalf("wildcard must allow %q, got ok=%v via=%q", prog, ok, via)
+		}
+	}
+}
+
 // wrongCode returns a well-formed code that is not valid for secret at now.
 func wrongCode(secret []byte, now time.Time) string {
 	code := totp(secret, now)

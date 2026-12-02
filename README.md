@@ -61,8 +61,8 @@ What `./install.sh` does:
 
 1. Verifies Go 1.24+ and `tmux`.
 2. Builds the binary (Go standard library only, no external dependencies), installs it to `~/.local/lib/remote-cli-harness/remote-cli-harness`, and links `~/.local/bin/remote-cli-harness`.
-3. Creates `~/.config/remote-cli-harness/.env` (`0600` permissions) and walks you through setting `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_IDS`, `SAY_PROGRAMS`, `TOTP_SECRET`, and `WATCH_TOPIC_ID`. If `.env` already exists, it is left untouched.
-4. On Linux with an active `systemd --user` session, installs, enables, and starts `remote-cli-harness.service`.
+3. Creates `~/.config/remote-cli-harness/.env` (`0600` permissions, with `SAY_PROGRAMS=*` by default) and asks for `TELEGRAM_BOT_TOKEN`. If `.env` already exists, it is left untouched.
+4. On Linux with an active `systemd --user` session, installs, enables, and starts `remote-cli-harness.service`, then prompts you to send `/whoami` on Telegram to complete the Chat ID handshake.
 
 Useful flags:
 
@@ -249,7 +249,7 @@ While attached to a session:
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | (required) | Bot token from `@BotFather` |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | (empty) | Comma-separated numeric Telegram chat IDs allowed to use the bot |
-| `SAY_PROGRAMS` | `claude` (`claude,agy` in `.env.example`) | Comma-separated harness program names allowed to receive input without `/unlock` |
+| `SAY_PROGRAMS` | `claude` (`*` in `.env.example`) | Comma-separated harness program names allowed to receive input without `/unlock`, or `*` for all |
 | `UNLOCK_MINUTES` | `10` | Duration of one `/unlock` in minutes (`1` to `120`) |
 | `TOTP_SECRET` | (empty) | Base32 TOTP secret (at least 16 chars) for `/unlock` MFA |
 | `WATCH_TOPIC_ID` | `0` (auto/main chat) | Optional fallback topic ID when dynamic topic creation is unavailable |
