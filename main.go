@@ -331,7 +331,12 @@ func (a *App) tgAPI(ctx context.Context, method string, payload any) ([]byte, er
 
 // Send, Edit, Delete, CreateTopic, and DeleteTopic satisfy tmuxremote.Telegram.
 func (a *App) Send(ctx context.Context, chatID, threadID int64, text string, buttons [][]tmuxremote.Button) (int64, error) {
-	payload := map[string]any{"chat_id": chatID, "text": text, "parse_mode": "HTML"}
+	payload := map[string]any{
+		"chat_id":              chatID,
+		"text":                 text,
+		"parse_mode":           "HTML",
+		"link_preview_options": map[string]any{"is_disabled": true},
+	}
 	if threadID != 0 {
 		payload["message_thread_id"] = threadID
 	}
@@ -356,10 +361,11 @@ func (a *App) Send(ctx context.Context, chatID, threadID int64, text string, but
 
 func (a *App) Edit(ctx context.Context, chatID, messageID int64, text string, buttons [][]tmuxremote.Button) error {
 	payload := map[string]any{
-		"chat_id":    chatID,
-		"message_id": messageID,
-		"text":       text,
-		"parse_mode": "HTML",
+		"chat_id":              chatID,
+		"message_id":           messageID,
+		"text":                 text,
+		"parse_mode":           "HTML",
+		"link_preview_options": map[string]any{"is_disabled": true},
 	}
 	if markup := inlineKeyboardMarkup(buttons); markup != nil {
 		payload["reply_markup"] = markup

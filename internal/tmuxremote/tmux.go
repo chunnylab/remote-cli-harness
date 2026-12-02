@@ -155,11 +155,12 @@ func (s *Service) peek(ctx context.Context, arg string) string {
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return Escape(err.Error())
 	}
-	out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-"+strconv.Itoa(lines))
+	out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-"+strconv.Itoa(lines), "-e")
 	if err != nil {
 		return Escape(err.Error())
 	}
-	return pre(tidyPane(out, 3900))
+	_, htmlBody := renderScreen(out, 3900)
+	return htmlBody
 }
 
 func (s *Service) authorizePane(ctx context.Context, name string) (string, string, bool) {

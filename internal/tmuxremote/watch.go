@@ -461,15 +461,16 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 	stopped := fmt.Sprintf(watchStoppedHeader, name)
 	buttons := liveButtons(name, topicID)
 
-	snapshot := func() (string, error) {
-		out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-40")
+	snapshot := func() (string, string, error) {
+		out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-40", "-e")
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return tidyPane(out, 3600), nil
+		plain, htmlBody := renderScreen(out, 3600)
+		return plain, htmlBody, nil
 	}
 
-	screen, err := snapshot()
+	screen, screenHTML, err := snapshot()
 	if err != nil {
 		_, _ = s.tg.Send(ctx, chatID, topicID, err.Error(), nil)
 		s.unbind(topicID)
@@ -478,7 +479,7 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 	var messageID int64
 	_, err = s.call(ctx, func() error {
 		var err error
-		messageID, err = s.tg.Send(ctx, chatID, topicID, live+pre(screen), buttons)
+		messageID, err = s.tg.Send(ctx, chatID, topicID, live+screenHTML, buttons)
 		return err
 	})
 	if err != nil {
@@ -495,7 +496,7 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 			return
 		}
 		_, err := s.call(context.Background(), func() error {
-			return s.tg.Edit(context.Background(), chatID, messageID, stopped+pre(screen), stoppedButtons(name))
+			return s.tg.Edit(context.Background(), chatID, messageID, stopped+screenHTML, stoppedButtons(name))
 		})
 		if err != nil {
 			log.Printf("/attach final edit session=%s error: %v", name, err)
@@ -520,19 +521,19 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 			ticker.Reset(interval)
 			log.Printf("/attach session=%s: editing every %s", name, interval)
 		}
-		next, err := snapshot()
-		if err == nil && next != screen {
+		next, nextHTML, err := snapshot()
+		if err == nil && (next != screen || nextHTML != screenHTML) {
 			// Animation alone is refreshed on the heartbeat, so that a long
 			// wait still shows a moving timer.
 			now := time.Now()
 			if nextKey := quiet(next); nextKey != key || now.Sub(shown) >= watchHeartbeat {
 				var waits int
-				waits, err = s.call(ctx, func() error { return s.tg.Edit(ctx, chatID, messageID, live+pre(next), buttons) })
+				waits, err = s.call(ctx, func() error { return s.tg.Edit(ctx, chatID, messageID, live+nextHTML, buttons) })
 				if err == nil {
 					if waits > 0 {
 						limited = now
 					}
-					screen, shown, key = next, now, nextKey
+					screen, screenHTML, shown, key = next, nextHTML, now, nextKey
 				}
 			}
 		}
