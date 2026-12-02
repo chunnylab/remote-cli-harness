@@ -215,6 +215,7 @@ func (s *Service) send(ctx context.Context, arg string, quiet bool) string {
 // allowedQuickKeys restricts inline-button keys to a safe fixed set.
 var allowedQuickKeys = map[string][]string{
 	"Enter":  {"Enter"},
+	"Tab":    {"Tab"},
 	"y":      {"y", "Enter"},
 	"Escape": {"Escape"},
 	"C-c":    {"C-c"},

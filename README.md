@@ -36,7 +36,7 @@ To keep your workstation safe if your Telegram account is ever compromised or ex
 ## Security model
 
 1. **Chat ID allowlist**: Messages and button callbacks from any chat not listed in `TELEGRAM_ALLOWED_CHAT_IDS` are ignored and logged. When `TELEGRAM_ALLOWED_CHAT_IDS` is empty, only `/whoami` responds so you can safely discover your chat ID.
-2. **Harness allowlist for input**: Typing in an attached view, `/send`, and quick-action buttons (`Enter`, `y`, `Esc`, `Ctrl+C`) only send keys into panes running programs listed in `SAY_PROGRAMS` (default: `claude,agy`). Any other program, including plain shells like `bash` or `zsh`, requires `/unlock`.
+2. **Harness allowlist for input**: Typing in an attached view, `/send`, and quick-action buttons (`Enter`, `Tab`, `Esc`, `Ctrl+C`) only send keys into panes running programs listed in `SAY_PROGRAMS` (default: `claude,agy`). Any other program, including plain shells like `bash` or `zsh`, requires `/unlock`.
 3. **MFA (TOTP) unlock with lockout**: `/unlock <code>` validates a 30-second RFC 6238 TOTP code from your authenticator app (with +/-1 step clock skew tolerance) and unlocks non-harness panes for `UNLOCK_MINUTES` (1 to 120 minutes). Five consecutive wrong codes lock `/unlock` for 10 minutes.
 4. **Exact session matching and log hygiene**: Session names are restricted to `[A-Za-z0-9_-]+` and verified with `tmux has-session -t =<name>` so a prefix never hits the wrong session. The Telegram bot token is stripped from HTTP error logs before reaching the journal.
 
@@ -245,7 +245,7 @@ While attached to a session:
 
 - **Direct typing**: Plain messages in that chat or topic go straight to the attached `tmux` session, and the bot deletes your message so the live screen stays pinned at the bottom.
 - **Slash commands**: Prefix with `//` to send a slash command to the agent inside `tmux` (for example, `//clear` sends `/clear`).
-- **Quick-action buttons**: Each live screen includes `Enter`, `y`, `Esc`, `Ctrl+C`, and `Close & Clear` buttons.
+- **Quick-action buttons**: Each live screen includes `Enter`, `Tab`, `Esc`, `Ctrl+C`, and `Close & Clear` buttons.
 - **Formatting**: Every message is sent as Telegram HTML. `/peek` and the live screen sit in a monospaced block so columns stay aligned, and the bot's own cards use bold titles and inline code. Telegram applies its 4096-character limit after parsing, so escaping `<`, `>`, and `&` in a capture costs nothing.
 - **Rate-limit handling**: Edits occur only when non-animation output changes (plus a 30-second heartbeat for spinners and timers), scale with the number of concurrent streams, and automatically honor Telegram HTTP 429 `retry_after` responses.
 

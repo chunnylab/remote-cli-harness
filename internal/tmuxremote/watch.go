@@ -248,7 +248,7 @@ func liveButtons(session string, topicID int64) [][]Button {
 	return [][]Button{
 		{
 			{Text: "Enter", Data: "key:" + session + ":Enter"},
-			{Text: "y", Data: "key:" + session + ":y"},
+			{Text: "Tab", Data: "key:" + session + ":Tab"},
 			{Text: "Esc", Data: "key:" + session + ":Escape"},
 			{Text: "Ctrl+C", Data: "key:" + session + ":C-c"},
 		},
