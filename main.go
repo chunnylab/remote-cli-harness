@@ -132,6 +132,7 @@ func printCLIUsage() {
 	fmt.Println("Commands:")
 	fmt.Println("  run              Start the Telegram remote CLI daemon (default)")
 	fmt.Println("  setup [--env f]  Interactive setup wizard for Telegram token, chat ID, harnesses, and MFA")
+	fmt.Println("  detect-chat-id   Auto-detect a Telegram Group or DM Chat ID from the next message")
 	fmt.Println("  help             Show this help message")
 }
 
@@ -144,6 +145,11 @@ func main() {
 		case "setup":
 			if err := runSetup(ctx, os.Args[2:]); err != nil {
 				log.Fatalf("setup failed: %v", err)
+			}
+			return
+		case "detect-chat-id":
+			if err := runDetectChatID(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("detect-chat-id failed: %v", err)
 			}
 			return
 		case "help", "-h", "--help":

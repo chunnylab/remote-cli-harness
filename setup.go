@@ -28,6 +28,7 @@ type setupIO struct {
 	apiBase    string
 	detectTmux func(context.Context) []string
 	restartSvc func(context.Context) error
+	pauseSvc   func(context.Context) func()
 }
 
 func defaultEnvPath() string {
@@ -220,12 +221,20 @@ func (s *setupIO) verifyToken(ctx context.Context, token string) (username, firs
 	return resp.Result.Username, resp.Result.FirstName, nil
 }
 
+func (s *setupIO) detectChatIDPaused(ctx context.Context, token, botUsername string) (int64, string, error) {
+	if s.pauseSvc != nil {
+		restore := s.pauseSvc(ctx)
+		defer restore()
+	}
+	return s.detectChatID(ctx, token, botUsername)
+}
+
 func (s *setupIO) detectChatID(ctx context.Context, token, botUsername string) (int64, string, error) {
 	target := "your bot"
 	if botUsername != "" {
 		target = "@" + botUsername
 	}
-	fmt.Fprintf(s.out, "Waiting for a message to %s in Telegram (send /whoami or any text; timeout 60s)...\n", target)
+	fmt.Fprintf(s.out, "Waiting for a message to %s in Telegram (send /whoami or any text in the group; timeout 60s)...\n", target)
 
 	pollCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -327,6 +336,21 @@ func restartSystemdService(ctx context.Context) error {
 	return nil
 }
 
+func pauseSystemdService(ctx context.Context) func() {
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return func() {}
+	}
+	if exec.CommandContext(ctx, "systemctl", "--user", "is-active", "--quiet", "remote-cli-harness.service").Run() != nil {
+		return func() {}
+	}
+	if exec.CommandContext(ctx, "systemctl", "--user", "stop", "remote-cli-harness.service").Run() != nil {
+		return func() {}
+	}
+	return func() {
+		_ = exec.Command("systemctl", "--user", "start", "remote-cli-harness.service").Run()
+	}
+}
+
 func runSetup(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	envPath := fs.String("env", defaultEnvPath(), "Path to .env configuration file")
@@ -339,8 +363,86 @@ func runSetup(ctx context.Context, args []string) error {
 		httpClient: &http.Client{Timeout: 25 * time.Second},
 		detectTmux: detectLocalTmuxPrograms,
 		restartSvc: restartSystemdService,
+		pauseSvc:   pauseSystemdService,
 	}
 	return ioCfg.run(ctx, *envPath)
+}
+
+func runDetectChatID(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("detect-chat-id", flag.ContinueOnError)
+	envPath := fs.String("env", defaultEnvPath(), "Path to .env configuration file")
+	save := fs.Bool("save", false, "Save detected Chat ID to .env without prompting")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ioCfg := &setupIO{
+		in:         bufio.NewReader(os.Stdin),
+		out:        os.Stdout,
+		httpClient: &http.Client{Timeout: 25 * time.Second},
+		pauseSvc:   pauseSystemdService,
+	}
+	return ioCfg.runDetectChatID(ctx, *envPath, *save)
+}
+
+func appendChatID(existing, idStr string) string {
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(existing, ",") {
+		p := strings.TrimSpace(part)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	if !seen[idStr] {
+		out = append(out, idStr)
+	}
+	return strings.Join(out, ",")
+}
+
+func (s *setupIO) runDetectChatID(ctx context.Context, envPath string, autoSave bool) error {
+	if s.pauseSvc != nil {
+		restore := s.pauseSvc(ctx)
+		defer restore()
+	}
+	vals := readEnvMap(envPath)
+	token := vals["TELEGRAM_BOT_TOKEN"]
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
+	}
+	if token == "" {
+		return fmt.Errorf("TELEGRAM_BOT_TOKEN is not set in %s (run 'remote-cli-harness setup' first)", envPath)
+	}
+
+	botUsername, _, err := s.verifyToken(ctx, token)
+	if err != nil {
+		return fmt.Errorf("verify bot token: %w", err)
+	}
+
+	fmt.Fprintf(s.out, "Add @%s to your Telegram Group as Admin (Manage Topics + Delete Messages).\n", botUsername)
+	id, label, err := s.detectChatID(ctx, token, botUsername)
+	if err != nil {
+		return err
+	}
+	idStr := strconv.FormatInt(id, 10)
+	fmt.Fprintf(s.out, "\nDetected: %s\nChat ID:  %s\n", label, idStr)
+
+	saveIt := autoSave
+	if !autoSave && s.in != nil {
+		ans, err := s.prompt(fmt.Sprintf("Add %s to TELEGRAM_ALLOWED_CHAT_IDS in %s? [Y/n]: ", idStr, envPath))
+		if err != nil {
+			return err
+		}
+		saveIt = ans == "" || strings.EqualFold(ans, "y")
+	}
+	if saveIt {
+		vals["TELEGRAM_ALLOWED_CHAT_IDS"] = appendChatID(vals["TELEGRAM_ALLOWED_CHAT_IDS"], idStr)
+		if err := writeEnvFile(envPath, vals); err != nil {
+			return err
+		}
+		fmt.Fprintf(s.out, "Saved TELEGRAM_ALLOWED_CHAT_IDS=%s to %s\n", vals["TELEGRAM_ALLOWED_CHAT_IDS"], envPath)
+	}
+	return nil
 }
 
 func (s *setupIO) run(ctx context.Context, envPath string) error {
@@ -402,7 +504,7 @@ func (s *setupIO) run(ctx context.Context, envPath string) error {
 			chosen = ans
 		}
 		if chosen == "" || strings.EqualFold(chosen, "auto") {
-			id, label, err := s.detectChatID(ctx, vals["TELEGRAM_BOT_TOKEN"], botUsername)
+			id, label, err := s.detectChatIDPaused(ctx, vals["TELEGRAM_BOT_TOKEN"], botUsername)
 			if err != nil {
 				fmt.Fprintf(s.out, "   Auto-detect failed: %v\n", err)
 				fmt.Fprintln(s.out, "   You can enter the numeric Chat ID manually, or press Enter to leave empty and use /whoami later.")

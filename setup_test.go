@@ -145,3 +145,48 @@ func TestSetupInteractiveFlowWithAutoDetect(t *testing.T) {
 		t.Fatalf("expected otpauth URI in output:\n%s", out.String())
 	}
 }
+
+func TestRunDetectChatIDAppendsAndRestoresService(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/getMe"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"TestBot","username":"test_bot"}}`))
+		case strings.HasSuffix(r.URL.Path, "/getUpdates"):
+			_, _ = w.Write([]byte(`{"ok":true,"result":[{"update_id":10,"message":{"chat":{"id":-1005900800570,"type":"supergroup","title":"Remote CLI"}}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	envPath := filepath.Join(t.TempDir(), ".env")
+	if err := writeEnvFile(envPath, map[string]string{
+		"TELEGRAM_BOT_TOKEN":        "123456:TESTTOKEN",
+		"TELEGRAM_ALLOWED_CHAT_IDS": "8670218518",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	paused, restored := false, false
+	var out bytes.Buffer
+	ioCfg := &setupIO{
+		in:         bufio.NewReader(strings.NewReader("y\n")),
+		out:        &out,
+		httpClient: srv.Client(),
+		apiBase:    srv.URL,
+		pauseSvc: func(context.Context) func() {
+			paused = true
+			return func() { restored = true }
+		},
+	}
+	if err := ioCfg.runDetectChatID(context.Background(), envPath, false); err != nil {
+		t.Fatalf("runDetectChatID failed: %v\noutput:\n%s", err, out.String())
+	}
+	if !paused || !restored {
+		t.Fatalf("expected pause and restore around detect, paused=%v restored=%v", paused, restored)
+	}
+	saved := readEnvMap(envPath)
+	if saved["TELEGRAM_ALLOWED_CHAT_IDS"] != "8670218518,-1005900800570" {
+		t.Fatalf("chat IDs = %q", saved["TELEGRAM_ALLOWED_CHAT_IDS"])
+	}
+}

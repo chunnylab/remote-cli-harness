@@ -62,7 +62,7 @@ What `./install.sh` does:
 1. Verifies Go 1.24+ and `tmux`.
 2. Builds the binary (Go standard library only, no external dependencies), installs it to `~/.local/lib/remote-cli-harness/remote-cli-harness`, and links `~/.local/bin/remote-cli-harness`.
 3. Creates `~/.config/remote-cli-harness/.env` (`0600` permissions, with `SAY_PROGRAMS=*` by default) and asks for `TELEGRAM_BOT_TOKEN`. If `.env` already exists, it is left untouched.
-4. On Linux with an active `systemd --user` session, installs, enables, and starts `remote-cli-harness.service`, then prompts you to send `/whoami` on Telegram to complete the Chat ID handshake.
+4. Installs and enables `remote-cli-harness.service` on Linux, then runs automatic Chat ID detection (`remote-cli-harness detect-chat-id`): add your bot to your Telegram Group as Admin, send any message there, and confirm saving the detected Group Chat ID before the service starts.
 
 Useful flags:
 
@@ -102,18 +102,25 @@ Pass `--env /path/to/.env` to target a custom config file.
 
 On startup, `remote-cli-harness` registers its command menu via `setMyCommands` so Telegram displays an interactive `/` command list automatically.
 
-### 2. Find your Chat ID with `/whoami`
+### 2. Find your Group or DM Chat ID (`detect-chat-id` or `/whoami`)
 
-If you do not know your numeric Telegram chat ID yet:
+To find a Telegram Group or DM Chat ID anytime (even after another Chat ID is already configured), run the standalone detector:
 
-1. Leave `TELEGRAM_ALLOWED_CHAT_IDS=` empty in `~/.config/remote-cli-harness/.env`.
-2. Start `remote-cli-harness` (or run `systemctl --user restart remote-cli-harness.service`).
-3. Send `/whoami` to your bot in Telegram.
-4. Copy the returned `Chat ID` into `TELEGRAM_ALLOWED_CHAT_IDS` in `~/.config/remote-cli-harness/.env`:
+```bash
+remote-cli-harness detect-chat-id
+```
+
+Add the bot to your Telegram Group, send any message there, and `detect-chat-id` prints the Chat ID and offers to save it to `~/.config/remote-cli-harness/.env` (automatically pausing the service while polling so there is no conflict).
+
+Alternatively, if `TELEGRAM_ALLOWED_CHAT_IDS=` is empty in `~/.config/remote-cli-harness/.env`:
+
+1. Start `remote-cli-harness` (or run `systemctl --user restart remote-cli-harness.service`).
+2. Send `/whoami` to your bot in Telegram (in the Group or DM).
+3. Copy the returned `Chat ID` into `TELEGRAM_ALLOWED_CHAT_IDS` in `~/.config/remote-cli-harness/.env`:
    ```env
-   TELEGRAM_ALLOWED_CHAT_IDS=123456789
+   TELEGRAM_ALLOWED_CHAT_IDS=-1001234567890
    ```
-5. Restart `remote-cli-harness`:
+4. Restart `remote-cli-harness`:
    ```bash
    systemctl --user restart remote-cli-harness.service
    ```

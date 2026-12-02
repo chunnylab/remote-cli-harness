@@ -144,9 +144,8 @@ else
   info "Keeping existing $ENV_FILE"
 fi
 
-# 4. Install systemd user service on Linux
+# 4. Install systemd user service on Linux (do not start yet if auto-detecting Chat ID)
 SYSTEMD_INSTALLED=0
-SERVICE_STARTED=0
 if [[ "$NO_SYSTEMD" -eq 0 ]] && command -v systemctl >/dev/null 2>&1; then
   if systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$SERVICE_DIR"
@@ -170,37 +169,35 @@ EOF
     systemctl --user enable remote-cli-harness.service >/dev/null
     SYSTEMD_INSTALLED=1
     info "Installed and enabled $SERVICE_FILE"
-
-    TOKEN_VALUE="$(grep -E '^TELEGRAM_BOT_TOKEN=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
-    if [[ -n "$TOKEN_VALUE" ]]; then
-      systemctl --user restart remote-cli-harness.service
-      SERVICE_STARTED=1
-      info "Started remote-cli-harness.service"
-    else
-      warn "TELEGRAM_BOT_TOKEN is empty in $ENV_FILE; service was enabled but not started."
-    fi
   else
     warn "systemd user session is not active; skipping service setup."
   fi
 fi
 
-# 5. Handshake: capture allowed Chat ID once the bot service is live
-if [[ "$NON_INTERACTIVE" -eq 0 && -t 0 && "$SERVICE_STARTED" -eq 1 ]]; then
+# 5. Auto-detect Group/DM Chat ID before starting the daemon (avoids getUpdates conflict)
+if [[ "$NON_INTERACTIVE" -eq 0 && -t 0 ]]; then
   CURRENT_CHATS="$(grep -E '^TELEGRAM_ALLOWED_CHAT_IDS=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
-  if [[ -z "$CURRENT_CHATS" ]]; then
+  TOKEN_VALUE="$(grep -E '^TELEGRAM_BOT_TOKEN=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
+  if [[ -n "$TOKEN_VALUE" && -z "$CURRENT_CHATS" ]]; then
     echo ""
-    echo "Bot service is running and ready for handshake."
-    echo "Send /whoami inside your Telegram Group (recommended for multi-session Topics) or DM."
-    read -r -p "Paste the Group Chat ID here (or Enter to set later): " INPUT_CHATS
-    if [[ -n "$INPUT_CHATS" ]]; then
-      set_env_var "$ENV_FILE" "TELEGRAM_ALLOWED_CHAT_IDS" "$INPUT_CHATS"
-      systemctl --user restart remote-cli-harness.service
-      info "Saved TELEGRAM_ALLOWED_CHAT_IDS and restarted remote-cli-harness.service."
-    fi
+    echo "Next: add your bot to your Telegram Group as Admin (Manage Topics + Delete Messages)."
+    echo "Automatic Chat ID detection will start right after you send any message in that group."
+    "$BIN_PATH" detect-chat-id --env "$ENV_FILE" || true
   fi
 fi
 
-# 6. Summary and next steps
+# 6. Start systemd service if token is configured
+if [[ "$SYSTEMD_INSTALLED" -eq 1 ]]; then
+  TOKEN_VALUE="$(grep -E '^TELEGRAM_BOT_TOKEN=' "$ENV_FILE" | head -n1 | cut -d= -f2- || true)"
+  if [[ -n "$TOKEN_VALUE" ]]; then
+    systemctl --user restart remote-cli-harness.service
+    info "Started remote-cli-harness.service"
+  else
+    warn "TELEGRAM_BOT_TOKEN is empty in $ENV_FILE; service was enabled but not started."
+  fi
+fi
+
+# 7. Summary and next steps
 echo ""
 info "Installation complete."
 
