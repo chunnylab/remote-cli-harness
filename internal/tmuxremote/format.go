@@ -339,7 +339,7 @@ func isPreLine(line []styledChar) (isPre bool, isDeepIndent bool) {
 		return false, false
 	}
 
-	if isTableOrBoxLine(trimmed) {
+	if isTableOrBoxLine(trimmed) || hasBlockArt(trimmed) {
 		return true, false
 	}
 	if strings.HasPrefix(trimmed, "@@ ") || strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "--- ") {
@@ -370,6 +370,15 @@ func isTableOrBoxLine(trimmed string) bool {
 	const boxRunes = "│┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬║"
 	for _, r := range trimmed {
 		return strings.ContainsRune(boxRunes, r) || (strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2)
+	}
+	return false
+}
+
+func hasBlockArt(trimmed string) bool {
+	for _, r := range trimmed {
+		if r >= 0x2580 && r <= 0x259F {
+			return true
+		}
 	}
 	return false
 }

@@ -92,3 +92,19 @@ func TestRenderScreenUsesBlockquotesInlineCodeAndDiff(t *testing.T) {
 		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
 	}
 }
+
+func TestRenderScreenKeepsBlockArtLogoInSinglePre(t *testing.T) {
+	raw := strings.Join([]string{
+		"      ▄▀▀▄        Antigravity CLI 1.5.22",
+		"     ▀▀▀▀▀▀       user@example.com",
+		"    ▀▀▀▀▀▀▀▀      Gemini 4 Hydrogen",
+		"   ▄▀▀    ▀▀▄     ~",
+		"  ▄▀▀      ▀▀▄",
+	}, "\n")
+
+	_, htmlBody := renderScreen(raw, 3600)
+	want := "<pre>" + raw + "</pre>"
+	if htmlBody != want {
+		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
+	}
+}
