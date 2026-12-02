@@ -69,8 +69,9 @@ Useful flags:
 ```bash
 ./install.sh --non-interactive   # Keep existing .env or create from template without prompts
 ./install.sh --no-systemd        # Build and configure without installing a systemd service
-./uninstall.sh                   # Stop service and remove binary (keeps ~/.config/remote-cli-harness)
-./uninstall.sh --purge           # Also remove ~/.config/remote-cli-harness for a clean reinstall
+./uninstall.sh                   # Stop service, remove binary, and prompt to remove config
+./uninstall.sh --purge           # Remove everything including ~/.config/remote-cli-harness without prompting
+./uninstall.sh --keep-config     # Remove binary and service while keeping ~/.config/remote-cli-harness
 ```
 
 ## Interactive setup CLI

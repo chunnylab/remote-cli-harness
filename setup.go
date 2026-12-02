@@ -393,7 +393,7 @@ func (s *setupIO) run(ctx context.Context, envPath string) error {
 		if hint == "" {
 			hint = "auto"
 		}
-		ans, err := s.prompt(fmt.Sprintf("\n2. Allowed Telegram Chat ID(s), comma-separated, or 'auto' to detect [%s]: ", hint))
+		ans, err := s.prompt(fmt.Sprintf("\n2. Allowed Telegram Chat ID(s) (Group Chat ID recommended for multi-session Topics, or 'auto' to detect) [%s]: ", hint))
 		if err != nil {
 			return err
 		}

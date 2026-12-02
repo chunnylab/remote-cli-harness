@@ -17,6 +17,7 @@ NON_INTERACTIVE=0
 NO_SYSTEMD=0
 UNINSTALL=0
 PURGE=0
+KEEP_CONFIG=0
 
 usage() {
   cat <<'EOF'
@@ -25,8 +26,9 @@ Usage: ./install.sh [options]
 Options:
   --non-interactive   Skip interactive .env prompts (use existing .env or template)
   --no-systemd        Skip installing and starting the systemd user service
-  --uninstall         Stop service and remove installed binary (keeps ~/.config/remote-cli-harness)
-  --purge             With --uninstall, also remove ~/.config/remote-cli-harness for a clean state
+  --uninstall         Stop service and remove installed binary (prompts to remove config)
+  --purge             With --uninstall, remove ~/.config/remote-cli-harness without prompting
+  --keep-config       With --uninstall, keep ~/.config/remote-cli-harness without prompting
   -h, --help          Show this help message
 
 Environment overrides:
@@ -41,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     --no-systemd)      NO_SYSTEMD=1; shift ;;
     --uninstall)       UNINSTALL=1; shift ;;
     --purge)           PURGE=1; shift ;;
+    --keep-config)     KEEP_CONFIG=1; shift ;;
     -h|--help)         usage; exit 0 ;;
     *)                 echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -61,11 +64,21 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   rm -f "$BIN_PATH"
   rmdir "$INSTALL_DIR" 2>/dev/null || true
   info "Removed binary at $BIN_PATH."
-  if [[ "$PURGE" -eq 1 ]]; then
-    rm -rf "$CONFIG_DIR"
-    info "Removed config at $CONFIG_DIR."
-  else
-    info "Config kept at $CONFIG_DIR (pass --purge to remove it too)."
+  if [[ -d "$CONFIG_DIR" ]]; then
+    if [[ "$PURGE" -eq 1 ]]; then
+      rm -rf "$CONFIG_DIR"
+      info "Removed config at $CONFIG_DIR."
+    elif [[ "$KEEP_CONFIG" -eq 0 && "$NON_INTERACTIVE" -eq 0 && -t 0 ]]; then
+      read -r -p "Remove config at $CONFIG_DIR too? [Y/n]: " REMOVE_CFG
+      if [[ -z "$REMOVE_CFG" || "$REMOVE_CFG" =~ ^[Yy]$ ]]; then
+        rm -rf "$CONFIG_DIR"
+        info "Removed config at $CONFIG_DIR."
+      else
+        info "Config kept at $CONFIG_DIR."
+      fi
+    else
+      info "Config kept at $CONFIG_DIR (pass --purge to remove it too)."
+    fi
   fi
   exit 0
 fi
@@ -177,7 +190,8 @@ if [[ "$NON_INTERACTIVE" -eq 0 && -t 0 && "$SERVICE_STARTED" -eq 1 ]]; then
   if [[ -z "$CURRENT_CHATS" ]]; then
     echo ""
     echo "Bot service is running and ready for handshake."
-    read -r -p "Send /whoami to your bot on Telegram, then paste the Chat ID here (or Enter to set later): " INPUT_CHATS
+    echo "Send /whoami inside your Telegram Group (recommended for multi-session Topics) or DM."
+    read -r -p "Paste the Group Chat ID here (or Enter to set later): " INPUT_CHATS
     if [[ -n "$INPUT_CHATS" ]]; then
       set_env_var "$ENV_FILE" "TELEGRAM_ALLOWED_CHAT_IDS" "$INPUT_CHATS"
       systemctl --user restart remote-cli-harness.service
