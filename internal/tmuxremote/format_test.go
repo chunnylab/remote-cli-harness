@@ -74,7 +74,7 @@ func TestRenderScreenKeepsCenteredBannersAndInlineBoxCharsAsProse(t *testing.T) 
 func TestRenderScreenUsesBlockquotesInlineCodeAndDiff(t *testing.T) {
 	raw := strings.Join([]string{
 		"◦ Thought for 5s",
-		"• Ran 2 commands",
+		"● Ran 2 commands",
 		"• Edited `format.go`",
 		"แก้ไขไฟล์ `format.go` แล้ว",
 		"@@ -1,2 +1,2 @@",
@@ -84,9 +84,27 @@ func TestRenderScreenUsesBlockquotesInlineCodeAndDiff(t *testing.T) {
 
 	_, htmlBody := renderScreen(raw, 3600)
 	want := strings.Join([]string{
-		"<blockquote expandable>◦ Thought for 5s\n• Ran 2 commands\n• Edited <code>format.go</code></blockquote>",
+		"<blockquote expandable>◦ Thought for 5s\n● Ran 2 commands\n• Edited <code>format.go</code></blockquote>",
 		"แก้ไขไฟล์ <code>format.go</code> แล้ว",
 		"<pre><code class=\"language-diff\">@@ -1,2 +1,2 @@\n    -old\n    +new</code></pre>",
+	}, "\n")
+	if htmlBody != want {
+		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
+	}
+}
+
+func TestRenderScreenKeepsUnicodeTableInSinglePre(t *testing.T) {
+	raw := strings.Join([]string{
+		"  สรุปไฟล์หลัก:",
+		"   ไฟล์       │ ขนาด   │ รายละเอียด",
+		"  ────────────┼────────┼────────────",
+		"   main.go    │ 19 KB  │ ซอร์สโค้ดหลัก",
+	}, "\n")
+
+	_, htmlBody := renderScreen(raw, 3600)
+	want := strings.Join([]string{
+		"  สรุปไฟล์หลัก:",
+		"<pre>   ไฟล์       │ ขนาด   │ รายละเอียด\n  ────────────┼────────┼────────────\n   main.go    │ 19 KB  │ ซอร์สโค้ดหลัก</pre>",
 	}, "\n")
 	if htmlBody != want {
 		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)

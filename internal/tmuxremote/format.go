@@ -261,28 +261,24 @@ func isPromptLine(trimmed string) bool {
 }
 
 func isLogLine(trimmed string) bool {
-	for _, p := range []string{
-		"◦ Thought",
-		"▸ Thought",
-		"• Ran ",
-		"• Explored ",
-		"• Edited ",
-		"• Read ",
-		"• Created ",
-		"• Updated ",
-		"• Deleted ",
-		"• Searched ",
-		"• Bash(",
-		"● Bash(",
-		"● Read(",
-		"● Edit(",
-		"● Write(",
-	} {
-		if strings.HasPrefix(trimmed, p) {
-			return true
+	if strings.HasPrefix(trimmed, "... ") && strings.Contains(trimmed, "more action") {
+		return true
+	}
+	for _, b := range []string{"◦ ", "▸ ", "• ", "● "} {
+		if rest, ok := strings.CutPrefix(trimmed, b); ok {
+			for _, p := range []string{
+				"Thought", "Ran ", "Explored ", "Edited ", "Read ",
+				"Created ", "Updated ", "Deleted ", "Searched ",
+				"Bash(", "Read(", "Edit(", "Write(",
+			} {
+				if strings.HasPrefix(rest, p) {
+					return true
+				}
+			}
+			return false
 		}
 	}
-	return strings.HasPrefix(trimmed, "... ") && strings.Contains(trimmed, "more action")
+	return false
 }
 
 func classifyPreLines(lines [][]styledChar) []bool {
@@ -369,9 +365,15 @@ func isBulletLine(trimmed string) bool {
 func isTableOrBoxLine(trimmed string) bool {
 	const boxRunes = "│┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬║"
 	for _, r := range trimmed {
-		return strings.ContainsRune(boxRunes, r) || (strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2)
+		if strings.ContainsRune(boxRunes, r) {
+			return true
+		}
+		break
 	}
-	return false
+	if strings.Contains(trimmed, " │ ") || strings.ContainsRune(trimmed, '┼') || strings.ContainsRune(trimmed, '╬') {
+		return true
+	}
+	return strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2
 }
 
 func hasBlockArt(trimmed string) bool {
