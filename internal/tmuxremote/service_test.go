@@ -293,6 +293,33 @@ func TestAttachedTopicTypesDirectlyAndClearsOnDetachAndClose(t *testing.T) {
 	}
 }
 
+func TestCloseDeletesStaleTopicWithoutActiveStream(t *testing.T) {
+	tg := &topicTelegram{allowTopics: true, edits: make(chan string, 16)}
+	s, err := New(Config{}, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// /close inside a stale topic (no active stream in memory, e.g. after daemon restart)
+	r, handled := s.Handle(context.Background(), Message{ChatID: 100, TopicID: 601, ID: 1, Text: "/close"})
+	if !handled || r.Text != "" {
+		t.Fatalf("/close inside stale topic must return empty reply, got %+v %v", r, handled)
+	}
+
+	// close:<topicID> callback from a stale stream card must also delete the topic.
+	cr, alert, handled := s.HandleCallback(context.Background(), Callback{ChatID: 100, TopicID: 602, Data: "close:602"})
+	if !handled || alert != "Closed" || cr.Text != "" {
+		t.Fatalf("close callback on stale topic: got (%+v, %q, %v)", cr, alert, handled)
+	}
+
+	tg.mu.Lock()
+	deleted := fmt.Sprint(tg.deletedTopics)
+	tg.mu.Unlock()
+	if deleted != "[601 602]" {
+		t.Fatalf("expected stale topics [601 602] to be deleted, got %s", deleted)
+	}
+}
+
 // Telegram rejects a whole message whose HTML is malformed, so whatever tmux or
 // Telegram says, every text of this package has to stay well formed.
 func TestEveryTextIsWellFormedHTML(t *testing.T) {

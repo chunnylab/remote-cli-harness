@@ -389,36 +389,58 @@ func (s *Service) detach(ctx context.Context, chatID, threadID int64, arg string
 	if !ok {
 		// Still clear any lingering binding on this topic.
 		s.unbind(threadID)
+		if deleteTopic && arg == "" && threadID != 0 {
+			return s.deleteStaleTopic(ctx, chatID, threadID, threadID)
+		}
 		return Reply{
-			Text:    "No active stream to detach here.",
+			Text:    "No active stream to close here.",
 			Buttons: [][]Button{{{Text: "Sessions", Data: "cmd:sessions"}, {Text: "Active Streams", Data: "cmd:active"}}},
 		}
 	}
 
 	waitDone(entry)
 	s.unbind(entry.topicID)
+	return s.finishClose(ctx, chatID, threadID, entry.topicID, entry.session, deleteTopic)
+}
 
-	if deleteTopic && entry.topicID != 0 {
-		if err := s.tg.DeleteTopic(ctx, chatID, entry.topicID); err != nil {
-			log.Printf("/close delete topic=%d error: %v", entry.topicID, err)
-			return Reply{
-				Text:    fmt.Sprintf("Detached from %s and cleared screen. (Could not delete topic: %s)", entry.session, Escape(err.Error())),
-				Buttons: stoppedButtons(entry.session),
-			}
-		}
-		// Topic is deleted; do not send a reply into a deleted topic.
-		if threadID == entry.topicID {
-			return Reply{}
-		}
+func (s *Service) deleteStaleTopic(ctx context.Context, chatID, fromTopic, targetTopic int64) Reply {
+	if err := s.tg.DeleteTopic(ctx, chatID, targetTopic); err != nil {
+		log.Printf("/close delete stale topic=%d error: %v", targetTopic, err)
 		return Reply{
-			Text:    fmt.Sprintf("Closed and cleared topic for %s. (tmux session is still running.)", entry.session),
+			Text:    fmt.Sprintf("Could not delete topic: %s", Escape(err.Error())),
 			Buttons: [][]Button{{{Text: "Sessions", Data: "cmd:sessions"}}},
 		}
 	}
-
+	if fromTopic == targetTopic {
+		return Reply{}
+	}
 	return Reply{
-		Text:    fmt.Sprintf("Detached from %s and cleared screen. (tmux session is still running.)", entry.session),
-		Buttons: stoppedButtons(entry.session),
+		Text:    "Closed and cleared topic.",
+		Buttons: [][]Button{{{Text: "Sessions", Data: "cmd:sessions"}}},
+	}
+}
+
+func (s *Service) finishClose(ctx context.Context, chatID, fromTopic, targetTopic int64, session string, deleteTopic bool) Reply {
+	if deleteTopic && targetTopic != 0 {
+		if err := s.tg.DeleteTopic(ctx, chatID, targetTopic); err != nil {
+			log.Printf("/close delete topic=%d error: %v", targetTopic, err)
+			return Reply{
+				Text:    fmt.Sprintf("Closed %s and cleared screen. (Could not delete topic: %s)", session, Escape(err.Error())),
+				Buttons: stoppedButtons(session),
+			}
+		}
+		// Topic is deleted; do not send a reply into a deleted topic.
+		if fromTopic == targetTopic {
+			return Reply{}
+		}
+		return Reply{
+			Text:    fmt.Sprintf("Closed and cleared topic for %s. (tmux session is still running.)", session),
+			Buttons: [][]Button{{{Text: "Sessions", Data: "cmd:sessions"}}},
+		}
+	}
+	return Reply{
+		Text:    fmt.Sprintf("Closed %s and cleared screen. (tmux session is still running.)", session),
+		Buttons: stoppedButtons(session),
 	}
 }
 

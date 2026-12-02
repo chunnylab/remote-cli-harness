@@ -199,34 +199,17 @@ func (s *Service) detachByTopic(ctx context.Context, chatID, fromTopic, targetTo
 	entry, ok := s.watcher.stopTopic(targetTopic, true)
 	if !ok {
 		s.unbind(targetTopic)
+		if deleteTopic && targetTopic != 0 {
+			return s.deleteStaleTopic(ctx, chatID, fromTopic, targetTopic)
+		}
 		return Reply{
-			Text:    "No active stream to detach.",
+			Text:    "No active stream to close.",
 			Buttons: [][]Button{{{Text: "Sessions", Data: "cmd:sessions"}}},
 		}
 	}
 	waitDone(entry)
 	s.unbind(entry.topicID)
-
-	if deleteTopic && entry.topicID != 0 {
-		if err := s.tg.DeleteTopic(ctx, chatID, entry.topicID); err != nil {
-			log.Printf("/close delete topic=%d error: %v", entry.topicID, err)
-			return Reply{
-				Text:    fmt.Sprintf("Detached from %s and cleared screen. (Could not delete topic: %s)", entry.session, Escape(err.Error())),
-				Buttons: stoppedButtons(entry.session),
-			}
-		}
-		if fromTopic == entry.topicID {
-			return Reply{}
-		}
-		return Reply{
-			Text:    fmt.Sprintf("Closed and cleared topic for %s. (tmux session is still running.)", entry.session),
-			Buttons: [][]Button{{{Text: "Sessions", Data: "cmd:sessions"}}},
-		}
-	}
-	return Reply{
-		Text:    fmt.Sprintf("Detached from %s and cleared screen. (tmux session is still running.)", entry.session),
-		Buttons: stoppedButtons(entry.session),
-	}
+	return s.finishClose(ctx, chatID, fromTopic, entry.topicID, entry.session, deleteTopic)
 }
 
 // normalizeCmd strips an optional @botusername suffix from Telegram group commands.
