@@ -26,7 +26,28 @@ func TestRenderScreenFormatsANSIAndURLs(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, htmlBody)
 		}
 	}
-	if !strings.HasPrefix(htmlBody, "<pre>") || !strings.HasSuffix(htmlBody, "</pre>") {
-		t.Fatalf("must be wrapped in <pre>: %s", htmlBody)
+	if strings.Contains(htmlBody, "<pre>") {
+		t.Fatalf("normal prose should not be wrapped in <pre>:\n%s", htmlBody)
+	}
+}
+
+func TestRenderScreenTidiesDividersAndWrapsOnlyCodeOrBoxes(t *testing.T) {
+	raw := strings.Join([]string{
+		strings.Repeat("─", 80),
+		"> สวัสดีครับ",
+		"    fmt.Println(\"code\")",
+		"    fmt.Println(\"more\")",
+		"esc to cancel                    accept-edits · medium",
+	}, "\n")
+
+	_, htmlBody := renderScreen(raw, 3600)
+	want := strings.Join([]string{
+		strings.Repeat("─", 12),
+		"&gt; สวัสดีครับ",
+		"<pre>    fmt.Println(\"code\")\n    fmt.Println(\"more\")</pre>",
+		"esc to cancel  accept-edits · medium",
+	}, "\n")
+	if htmlBody != want {
+		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
 	}
 }

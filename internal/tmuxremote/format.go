@@ -22,8 +22,10 @@ type styledChar struct {
 var urlRe = regexp.MustCompile(`https?://[^\s<>"{}|\\^` + "`" + `]+`)
 
 // renderScreen converts raw tmux capture-pane output (including optional ANSI SGR
-// and OSC 8 hyperlinks) into a plain-text snapshot for diffing and a Telegram-safe
-// <pre> HTML block with bold, italic, underline, strikethrough, and clickable URLs.
+// and OSC 8 hyperlinks) into a plain-text snapshot for diffing and readable
+// Telegram HTML: normal prose/status lines use native proportional text, long
+// dividers and wide column gaps are tidied, and only code/box/table blocks
+// are wrapped in <pre>.
 func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 	lines := parseANSILines(raw)
 	for i := range lines {
@@ -36,36 +38,209 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 	for len(lines) > 0 && len(lines[len(lines)-1]) == 0 {
 		lines = lines[:len(lines)-1]
 	}
+	for len(lines) > 0 && len(lines[0]) == 0 {
+		lines = lines[1:]
+	}
+	if len(lines) == 0 {
+		return "(empty screen)", "<i>(empty screen)</i>"
+	}
 
-	var all []styledChar
-	for i, line := range lines {
-		if i > 0 {
-			all = append(all, styledChar{r: '\n'})
+	// Collapse 2+ consecutive blank lines into a single blank line.
+	compacted := make([][]styledChar, 0, len(lines))
+	prevBlank := false
+	for _, line := range lines {
+		if len(line) == 0 {
+			if prevBlank {
+				continue
+			}
+			prevBlank = true
+		} else {
+			prevBlank = false
 		}
-		all = append(all, line...)
+		compacted = append(compacted, line)
 	}
-	if len(all) == 0 {
-		return "(empty screen)", "<pre>(empty screen)</pre>"
-	}
+	lines = compacted
 
+	// Keep whole lines from the bottom within maxRunes.
 	prefix := ""
-	if len(all) > maxRunes {
+	total := 0
+	startIdx := len(lines)
+	for i := len(lines) - 1; i >= 0; i-- {
+		lineLen := len(lines[i])
+		if i < len(lines)-1 {
+			lineLen++ // newline
+		}
+		if total+lineLen > maxRunes && startIdx < len(lines) {
+			prefix = "(showing tail of screen)\n"
+			break
+		}
+		total += lineLen
+		startIdx = i
+	}
+	lines = lines[startIdx:]
+	if len(lines) == 1 && len(lines[0]) > maxRunes {
 		keep := max(0, maxRunes-40)
-		all = all[len(all)-keep:]
+		lines[0] = lines[0][len(lines[0])-keep:]
 		prefix = "(showing tail of screen)\n"
 	}
 
 	var pb strings.Builder
 	pb.WriteString(prefix)
-	for _, ch := range all {
-		pb.WriteRune(ch.r)
+	for i, line := range lines {
+		if i > 0 {
+			pb.WriteByte('\n')
+		}
+		for _, ch := range line {
+			pb.WriteRune(ch.r)
+		}
 	}
 	plain = pb.String()
 
-	var hb strings.Builder
-	hb.WriteString("<pre>")
-	hb.WriteString(Escape(prefix))
+	preFlags := classifyPreLines(lines)
 
+	var hb strings.Builder
+	if prefix != "" {
+		hb.WriteString("<i>")
+		hb.WriteString(Escape(strings.TrimSuffix(prefix, "\n")))
+		hb.WriteString("</i>\n")
+	}
+
+	inPre := false
+	for i, line := range lines {
+		wantPre := preFlags[i]
+		if !wantPre && inPre {
+			hb.WriteString("</pre>")
+			inPre = false
+		}
+		if i > 0 {
+			hb.WriteByte('\n')
+		}
+		if wantPre && !inPre {
+			hb.WriteString("<pre>")
+			inPre = true
+		}
+		if !wantPre {
+			line = tidyProseLine(line)
+		}
+		renderStyledLine(&hb, line)
+	}
+	if inPre {
+		hb.WriteString("</pre>")
+	}
+	return plain, hb.String()
+}
+
+func classifyPreLines(lines [][]styledChar) []bool {
+	flags := make([]bool, len(lines))
+	for i, line := range lines {
+		flags[i] = isPreLine(line)
+	}
+	// Keep single blank lines inside a <pre> block when both neighbors are <pre>.
+	for i := 1; i < len(lines)-1; i++ {
+		if len(lines[i]) == 0 && flags[i-1] && flags[i+1] {
+			flags[i] = true
+		}
+	}
+	return flags
+}
+
+func isPreLine(line []styledChar) bool {
+	if len(line) == 0 {
+		return false
+	}
+	leadingSpaces := 0
+	for _, ch := range line {
+		if ch.r == '\t' {
+			return true
+		}
+		if ch.r == ' ' {
+			leadingSpaces++
+			continue
+		}
+		break
+	}
+	if leadingSpaces >= 4 {
+		return true
+	}
+
+	var raw strings.Builder
+	for _, ch := range line {
+		if strings.ContainsRune("│┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬║", ch.r) {
+			return true
+		}
+		raw.WriteRune(ch.r)
+	}
+	trimmed := strings.TrimSpace(raw.String())
+	if strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2 {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "@@ ") || strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "--- ") {
+		return true
+	}
+	return false
+}
+
+// tidyProseLine shortens wide terminal dividers so they do not wrap on narrow
+// screens and collapses huge internal column-padding gaps to two spaces.
+func tidyProseLine(line []styledChar) []styledChar {
+	if len(line) == 0 {
+		return line
+	}
+	if divChar, ok := dividerRune(line); ok && len(line) > 12 {
+		st := line[0].style
+		out := make([]styledChar, 12)
+		for i := range out {
+			out[i] = styledChar{r: divChar, style: st}
+		}
+		return out
+	}
+
+	// Collapse internal runs of 4+ spaces into 2 spaces.
+	out := make([]styledChar, 0, len(line))
+	seenNonSpace := false
+	for i := 0; i < len(line); {
+		if line[i].r != ' ' {
+			seenNonSpace = true
+			out = append(out, line[i])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(line) && line[j].r == ' ' {
+			j++
+		}
+		run := j - i
+		if seenNonSpace && run >= 4 {
+			out = append(out, line[i], line[i+1])
+		} else {
+			out = append(out, line[i:j]...)
+		}
+		i = j
+	}
+	return out
+}
+
+func dividerRune(line []styledChar) (rune, bool) {
+	var char rune
+	count := 0
+	for _, ch := range line {
+		if ch.r == ' ' {
+			continue
+		}
+		if !strings.ContainsRune("─━═-=_", ch.r) {
+			return 0, false
+		}
+		if char == 0 {
+			char = ch.r
+		} else if ch.r != char {
+			return 0, false
+		}
+		count++
+	}
+	return char, count >= 8
+}
+
+func renderStyledLine(hb *strings.Builder, line []styledChar) {
 	var active textStyle
 	closeTags := func() {
 		if active.link != "" {
@@ -106,19 +281,19 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 		active = st
 	}
 
-	for i := 0; i < len(all); {
-		st := all[i].style
+	for i := 0; i < len(line); {
+		st := line[i].style
 		if st != active {
 			closeTags()
 			openTags(st)
 		}
 		j := i + 1
-		for j < len(all) && all[j].style == st {
+		for j < len(line) && line[j].style == st {
 			j++
 		}
 		var seg strings.Builder
 		for k := i; k < j; k++ {
-			seg.WriteRune(all[k].r)
+			seg.WriteRune(line[k].r)
 		}
 		if st.link != "" {
 			hb.WriteString(Escape(seg.String()))
@@ -128,8 +303,6 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 		i = j
 	}
 	closeTags()
-	hb.WriteString("</pre>")
-	return plain, hb.String()
 }
 
 func escapeAttr(s string) string {
