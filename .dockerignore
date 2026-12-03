@@ -1,0 +1,7 @@
+.git
+.env
+*.png
+chunny/
+docs/
+feedback/
+test.sh

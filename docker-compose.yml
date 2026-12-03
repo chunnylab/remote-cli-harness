@@ -1,0 +1,13 @@
+services:
+  remote-cli-harness:
+    build: .
+    image: remote-cli-harness:latest
+    container_name: remote-cli-harness
+    init: true
+    restart: unless-stopped
+    volumes:
+      - remote-cli-config:/root/.config/remote-cli-harness
+      - ${WORKSPACE_DIR:-.}:/workspace
+
+volumes:
+  remote-cli-config:
