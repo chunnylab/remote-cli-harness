@@ -114,39 +114,31 @@ go_ok() {
 }
 
 if ! go_ok; then
-  INSTALL_GO=0
-  if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
-    INSTALL_GO=1
-  elif [[ -t 0 ]]; then
-    read -r -p "Go 1.24+ is not installed. Download and install latest Go into ~/.local/go now? [Y/n]: " ANS_GO
-    [[ -z "$ANS_GO" || "$ANS_GO" =~ ^[Yy]$ ]] && INSTALL_GO=1
-  fi
-  if [[ "$INSTALL_GO" -eq 1 ]]; then
-    if ! command -v curl >/dev/null 2>&1; then
-      if command -v apt-get >/dev/null 2>&1; then
-        if [[ "$(id -u)" -eq 0 ]]; then apt-get update && apt-get install -y curl tar; else sudo apt-get update && sudo apt-get install -y curl tar; fi
-      fi
+  info "Go 1.24+ not found; installing latest Go into ~/.local/go..."
+  if ! command -v curl >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      if [[ "$(id -u)" -eq 0 ]]; then apt-get update && apt-get install -y curl tar; else sudo apt-get update && sudo apt-get install -y curl tar; fi
     fi
-    GO_OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-    case "$(uname -m)" in
-      x86_64|amd64)  GO_ARCH="amd64" ;;
-      aarch64|arm64) GO_ARCH="arm64" ;;
-      *) die "Unsupported CPU architecture for auto-installing Go: $(uname -m). Install Go 1.24+ from https://go.dev/dl/" ;;
-    esac
-    GO_LATEST="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n1 | tr -d '\r\n')"
-    [[ "$GO_LATEST" == go* ]] || die "Could not determine latest Go version from go.dev."
-    GO_TMP="$(mktemp -d "${TMPDIR:-/tmp}/go-install.XXXXXX")"
-    info "Downloading $GO_LATEST ($GO_OS-$GO_ARCH)..."
-    curl -fsSL -o "$GO_TMP/go.tar.gz" "https://go.dev/dl/${GO_LATEST}.${GO_OS}-${GO_ARCH}.tar.gz"
-    mkdir -p "$HOME/.local" "$LINK_DIR"
-    rm -rf "$HOME/.local/go"
-    tar -C "$HOME/.local" -xzf "$GO_TMP/go.tar.gz"
-    rm -rf "$GO_TMP"
-    ln -sf "$HOME/.local/go/bin/go" "$LINK_DIR/go"
-    ln -sf "$HOME/.local/go/bin/gofmt" "$LINK_DIR/gofmt"
-    export PATH="$HOME/.local/go/bin:$LINK_DIR:$PATH"
-    info "Installed $(go version) to $HOME/.local/go"
   fi
+  GO_OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  case "$(uname -m)" in
+    x86_64|amd64)  GO_ARCH="amd64" ;;
+    aarch64|arm64) GO_ARCH="arm64" ;;
+    *) die "Unsupported CPU architecture for auto-installing Go: $(uname -m). Install Go 1.24+ from https://go.dev/dl/" ;;
+  esac
+  GO_LATEST="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n1 | tr -d '\r\n')"
+  [[ "$GO_LATEST" == go* ]] || die "Could not determine latest Go version from go.dev."
+  GO_TMP="$(mktemp -d "${TMPDIR:-/tmp}/go-install.XXXXXX")"
+  info "Downloading $GO_LATEST ($GO_OS-$GO_ARCH)..."
+  curl -fsSL -o "$GO_TMP/go.tar.gz" "https://go.dev/dl/${GO_LATEST}.${GO_OS}-${GO_ARCH}.tar.gz"
+  mkdir -p "$HOME/.local" "$LINK_DIR"
+  rm -rf "$HOME/.local/go"
+  tar -C "$HOME/.local" -xzf "$GO_TMP/go.tar.gz"
+  rm -rf "$GO_TMP"
+  ln -sf "$HOME/.local/go/bin/go" "$LINK_DIR/go"
+  ln -sf "$HOME/.local/go/bin/gofmt" "$LINK_DIR/gofmt"
+  export PATH="$HOME/.local/go/bin:$LINK_DIR:$PATH"
+  info "Installed $(go version) to $HOME/.local/go"
 fi
 
 command -v go >/dev/null 2>&1 || die "Go 1.24+ is required. Install from https://go.dev/dl/"
@@ -155,23 +147,19 @@ if ! go_ok; then
 fi
 
 if ! command -v tmux >/dev/null 2>&1; then
-  INSTALL_TMUX=0
-  if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
-    INSTALL_TMUX=1
-  elif [[ -t 0 ]]; then
-    read -r -p "tmux is not installed. Install tmux now? [Y/n]: " ANS_TMUX
-    [[ -z "$ANS_TMUX" || "$ANS_TMUX" =~ ^[Yy]$ ]] && INSTALL_TMUX=1
-  fi
-  if [[ "$INSTALL_TMUX" -eq 1 ]]; then
-    if command -v apt-get >/dev/null 2>&1; then
-      if [[ "$(id -u)" -eq 0 ]]; then apt-get update && apt-get install -y tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
-    elif command -v brew >/dev/null 2>&1; then
-      brew install tmux
-    elif command -v dnf >/dev/null 2>&1; then
-      sudo dnf install -y tmux
-    elif command -v pacman >/dev/null 2>&1; then
-      sudo pacman -Sy --noconfirm tmux
-    fi
+  info "tmux not found; installing tmux..."
+  if command -v apt-get >/dev/null 2>&1; then
+    if [[ "$(id -u)" -eq 0 ]]; then apt-get update && apt-get install -y tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
+  elif command -v brew >/dev/null 2>&1; then
+    brew install tmux
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y tmux
+  elif command -v pacman >/dev/null 2>&1; then
+    sudo pacman -Sy --noconfirm tmux
+  elif command -v apk >/dev/null 2>&1; then
+    sudo apk add --no-cache tmux
+  elif command -v zypper >/dev/null 2>&1; then
+    sudo zypper install -y tmux
   fi
 fi
 command -v tmux >/dev/null 2>&1 || die "tmux is required. Install it with your package manager (e.g. apt install tmux)."
