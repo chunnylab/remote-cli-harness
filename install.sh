@@ -102,6 +102,26 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
 esac
 
 command -v go >/dev/null 2>&1 || die "Go 1.24+ is required. Install from https://go.dev/dl/"
+if ! command -v tmux >/dev/null 2>&1; then
+  INSTALL_TMUX=0
+  if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
+    INSTALL_TMUX=1
+  elif [[ -t 0 ]]; then
+    read -r -p "tmux is not installed. Install tmux now? [Y/n]: " ANS_TMUX
+    [[ -z "$ANS_TMUX" || "$ANS_TMUX" =~ ^[Yy]$ ]] && INSTALL_TMUX=1
+  fi
+  if [[ "$INSTALL_TMUX" -eq 1 ]]; then
+    if command -v apt-get >/dev/null 2>&1; then
+      if [[ "$(id -u)" -eq 0 ]]; then apt-get update && apt-get install -y tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
+    elif command -v brew >/dev/null 2>&1; then
+      brew install tmux
+    elif command -v dnf >/dev/null 2>&1; then
+      sudo dnf install -y tmux
+    elif command -v pacman >/dev/null 2>&1; then
+      sudo pacman -Sy --noconfirm tmux
+    fi
+  fi
+fi
 command -v tmux >/dev/null 2>&1 || die "tmux is required. Install it with your package manager (e.g. apt install tmux)."
 
 GO_VER="$(go env GOVERSION | sed -E 's/^go([0-9]+)\.([0-9]+).*/\1 \2/')"

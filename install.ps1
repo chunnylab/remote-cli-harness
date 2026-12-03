@@ -39,5 +39,5 @@ if ($NonInteractive) { $flags += "--non-interactive" }
 $flagStr = $flags -join " "
 
 Write-Host "[remote-cli-harness] Running installer inside WSL ($wslDir)..."
-wsl.exe bash -lc "cd '$wslDir' && chmod +x install.sh install-stt.sh && ./install.sh $flagStr"
+wsl.exe bash -lc "cd '$wslDir' && sed -i 's/\r$//' install.sh install-stt.sh uninstall.sh 2>/dev/null || true && chmod +x install.sh install-stt.sh && ./install.sh $flagStr"
 exit $LASTEXITCODE
