@@ -50,6 +50,31 @@ To keep your workstation safe if your Telegram account is ever compromised or ex
 
 ## Installation
 
+### Quick install (no `git clone` required)
+
+**Windows (PowerShell, installs inside WSL2 with Voice STT):**
+```powershell
+irm https://raw.githubusercontent.com/chunnylab/remote-cli-harness/main/install.ps1 | iex
+```
+
+**Linux, WSL2, or macOS (`curl`, no `git` required):**
+```bash
+curl -fsSL https://github.com/chunnylab/remote-cli-harness/archive/refs/heads/main.tar.gz | tar -xz -C /tmp && bash /tmp/remote-cli-harness-main/install.sh --with-stt
+```
+*(Omit `--with-stt` if you do not need Thai Voice STT.)*
+
+**Clean uninstall (removes binary, service, `.env` config, and Voice STT):**
+- Windows PowerShell:
+  ```powershell
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/chunnylab/remote-cli-harness/main/uninstall.ps1))) -Purge
+  ```
+- Linux, WSL2, or macOS (inside the repository directory):
+  ```bash
+  ./install-stt.sh --uninstall --skip-restart && ./uninstall.sh --purge
+  ```
+
+### Choose your install method
+
 Three ways to install, by what runs the daemon:
 
 | Way | Platforms | Where `tmux` and your agents run | What you need first |
@@ -139,6 +164,16 @@ Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-i
 ```
 
 `INSTALL_DIR` and `CONFIG_DIR` move the binary and the config directory, for example `CONFIG_DIR=~/harness ./install.sh`. `./uninstall.sh` does not remove the Voice STT plugin. Run `./install-stt.sh --uninstall` for that.
+
+### Updating
+
+Run `/status` in Telegram to see your running commit and whether a newer commit is available on `main`. To update a native or WSL2 installation (keeps your `.env` and restarts the service):
+
+```bash
+remote-cli-harness update
+```
+
+Pass `--with-stt` to also update `typhoon-asr`, or `--force` to rebuild even if already up to date. On Docker, run `docker compose pull && docker compose up -d --build` from the host.
 
 ## Docker (Windows, Linux, macOS)
 

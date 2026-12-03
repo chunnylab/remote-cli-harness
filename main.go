@@ -152,6 +152,8 @@ func printCLIUsage() {
 	fmt.Println("  run              Start the Telegram remote CLI daemon (default)")
 	fmt.Println("  setup [--env f]  Interactive setup wizard for Telegram token, chat ID, harnesses, and MFA")
 	fmt.Println("  detect-chat-id   Auto-detect a Telegram Group or DM Chat ID from the next message")
+	fmt.Println("  update [--force] Pull latest changes, rebuild, and restart the service")
+	fmt.Println("  version          Print the installed build commit")
 	fmt.Println("  help             Show this help message")
 }
 
@@ -170,6 +172,14 @@ func main() {
 			if err := runDetectChatID(ctx, os.Args[2:]); err != nil {
 				log.Fatalf("detect-chat-id failed: %v", err)
 			}
+			return
+		case "update":
+			if err := runUpdate(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("update failed: %v", err)
+			}
+			return
+		case "version", "-v", "--version":
+			fmt.Println(currentCommit())
 			return
 		case "help", "-h", "--help":
 			printCLIUsage()
@@ -604,7 +614,7 @@ func stripBotMention(text string) string {
 	return cmd
 }
 
-func (a *App) statusReply() tmuxremote.Reply {
+func (a *App) statusReply(ctx context.Context) tmuxremote.Reply {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	totpState := "disabled"
@@ -613,7 +623,8 @@ func (a *App) statusReply() tmuxremote.Reply {
 	}
 	return tmuxremote.Reply{
 		Text: fmt.Sprintf(
-			"<b>remote-cli-harness status</b>\n- Uptime: %s\n- Heap: %.1f MB\n- Active attached streams: %d\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Voice STT: %s\n- Fallback topic (WATCH_TOPIC_ID): %d",
+			"<b>remote-cli-harness status</b>\n- Version: %s\n- Uptime: %s\n- Heap: %.1f MB\n- Active attached streams: %d\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Voice STT: %s\n- Fallback topic (WATCH_TOPIC_ID): %d",
+			tmuxremote.Escape(a.versionStatusLine(ctx)),
 			time.Since(a.startTime).Round(time.Second),
 			float64(m.Alloc)/1024/1024,
 			a.remote.ActiveCount(),
@@ -668,7 +679,7 @@ func (a *App) onCallbackQuery(ctx context.Context, cq *tgCallbackQuery) {
 
 	if cq.Data == "cmd:status" {
 		a.answerCallback(ctx, cq.ID, "Status")
-		_ = a.sendReply(ctx, chatID, a.statusReply())
+		_ = a.sendReply(ctx, chatID, a.statusReply(ctx))
 		return
 	}
 
@@ -728,7 +739,7 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 	case "/help", "/start":
 		_ = a.sendReply(ctx, chatID, a.welcomeCard())
 	case "/status":
-		_ = a.sendReply(ctx, chatID, a.statusReply())
+		_ = a.sendReply(ctx, chatID, a.statusReply(ctx))
 	default:
 		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{
 			Text: "Unknown command. Tap Sessions to pick a tmux session, or use /help for all commands.",

@@ -167,7 +167,8 @@ command -v tmux >/dev/null 2>&1 || die "tmux is required. Install it with your p
 # 2. Build and install binary
 mkdir -p "$INSTALL_DIR"
 info "Building remote-cli-harness..."
-(cd "$SCRIPT_DIR" && go build -o "$BIN_PATH.new" .)
+BUILD_COMMIT="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || echo dev)"
+(cd "$SCRIPT_DIR" && go build -ldflags "-X main.buildCommit=$BUILD_COMMIT" -o "$BIN_PATH.new" .)
 mv "$BIN_PATH.new" "$BIN_PATH"
 chmod 755 "$BIN_PATH"
 mkdir -p "$LINK_DIR"
