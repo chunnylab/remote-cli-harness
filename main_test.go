@@ -91,12 +91,12 @@ func TestRepliesFollowTheTopicOfTheMessage(t *testing.T) {
 }
 
 func TestWhoamiReply(t *testing.T) {
-	got := whoamiReply(12345, 0, true)
-	if !strings.Contains(got, "Chat ID: 12345") || !strings.Contains(got, "TELEGRAM_ALLOWED_CHAT_IDS=12345") || strings.Contains(got, "Topic ID") {
+	got := whoamiReply(12345, 0, true, false)
+	if !strings.Contains(got, "Chat ID: 12345") || !strings.Contains(got, "TELEGRAM_ALLOWED_CHAT_IDS=12345") || !strings.Contains(got, "Topics is not enabled") || strings.Contains(got, "Topic ID") {
 		t.Fatalf("unexpected bootstrap reply: %q", got)
 	}
-	gotTopic := whoamiReply(12345, 999, false)
-	if !strings.Contains(gotTopic, "Chat ID: 12345") || !strings.Contains(gotTopic, "WATCH_TOPIC_ID=999") {
+	gotTopic := whoamiReply(12345, 999, false, true)
+	if !strings.Contains(gotTopic, "Chat ID: 12345") || !strings.Contains(gotTopic, "WATCH_TOPIC_ID=999") || strings.Contains(gotTopic, "Topics is not enabled") {
 		t.Fatalf("unexpected topic reply: %q", gotTopic)
 	}
 }
@@ -165,22 +165,85 @@ func TestClearCommandDeletesTrackedMessages(t *testing.T) {
 	ctx := context.Background()
 	app.onTelegramMessage(ctx, &tgMessage{
 		MessageID: 100,
-		Chat:      struct{ ID int64 `json:"id"` }{ID: -1001},
+		Chat:      tgChat{ID: -1001, Type: "supergroup", IsForum: true},
 		Text:      "/whoami",
 	})
 	app.onTelegramMessage(ctx, &tgMessage{
 		MessageID:       300,
 		MessageThreadID: 55,
-		Chat:            struct{ ID int64 `json:"id"` }{ID: -1001},
+		Chat:            tgChat{ID: -1001, Type: "supergroup", IsForum: true},
 		Text:            "other topic",
 	})
 	app.onTelegramMessage(ctx, &tgMessage{
 		MessageID: 101,
-		Chat:      struct{ ID int64 `json:"id"` }{ID: -1001},
+		Chat:      tgChat{ID: -1001, Type: "supergroup", IsForum: true},
 		Text:      "/clear",
 	})
 
 	if len(deletedIDs) != 3 || deletedIDs[0] != 100 || deletedIDs[1] != 200 || deletedIDs[2] != 101 {
 		t.Fatalf("expected deleted IDs [100 200 101], got %v", deletedIDs)
+	}
+}
+
+func TestNonForumRejected(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if text, ok := body["text"].(string); ok {
+				sent = append(sent, text)
+			}
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+	}))
+	defer srv.Close()
+
+	cfg := &Config{
+		TelegramToken:  "test-token",
+		AllowedChatIDs: map[int64]bool{100: true},
+	}
+	app := &App{
+		cfg:        cfg,
+		httpClient: srv.Client(),
+		apiBase:    srv.URL,
+	}
+	remote, err := newRemote(cfg, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.remote = remote
+
+	ctx := context.Background()
+	app.onTelegramMessage(ctx, &tgMessage{
+		MessageID: 1,
+		Chat:      tgChat{ID: 100, Type: "private", IsForum: false},
+		Text:      "/sessions",
+	})
+	app.onTelegramMessage(ctx, &tgMessage{
+		MessageID: 2,
+		Chat:      tgChat{ID: 100, Type: "group", IsForum: false},
+		Text:      "/whoami",
+	})
+	app.onCallbackQuery(ctx, &tgCallbackQuery{
+		ID: "cb-1",
+		Message: &tgMessage{
+			MessageID: 3,
+			Chat:      tgChat{ID: 100, Type: "group", IsForum: false},
+		},
+		Data: "cmd:status",
+	})
+
+	if len(sent) != 3 {
+		t.Fatalf("expected 3 replies, got %d: %v", len(sent), sent)
+	}
+	if !strings.Contains(sent[0], "Topics Required") || !strings.Contains(sent[0], "Direct messages are not supported") {
+		t.Fatalf("expected private chat rejection, got %q", sent[0])
+	}
+	if !strings.Contains(sent[1], "Chat ID: 100") || !strings.Contains(sent[1], "Topics is not enabled") {
+		t.Fatalf("expected /whoami with Topics warning, got %q", sent[1])
+	}
+	if !strings.Contains(sent[2], "Topics Required") || !strings.Contains(sent[2], "This group does not have Topics enabled") {
+		t.Fatalf("expected callback rejection, got %q", sent[2])
 	}
 }

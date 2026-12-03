@@ -278,28 +278,20 @@ if [[ "$WITH_STT" -eq 1 ]]; then
   "$SCRIPT_DIR/install-stt.sh" "${STT_ARGS[@]}"
 fi
 
-# 7. Summary and next steps
+# 7. Summary and setup guidance
 echo ""
 info "Installation complete."
 
 echo ""
-echo "Next steps:"
-STEP=1
-echo "  $STEP. Run the interactive setup wizard anytime to configure or update settings:"
-echo "       remote-cli-harness setup"
-STEP=$((STEP + 1))
+echo "Must Have: Enable Telegram Topics before using sessions:"
+echo "  1. Open your Telegram group -> tap (...) -> Manage Group -> enable Topics."
+echo "  2. If you enabled Topics after running setup, the group ID changes to -100..."
+echo "     Send /whoami in the group, update TELEGRAM_ALLOWED_CHAT_IDS in $ENV_FILE, and restart."
+echo "  3. Start a tmux session (e.g. tmux new -s dev) and send /sessions in the group."
+echo ""
 if [[ "$SYSTEMD_INSTALLED" -eq 1 ]]; then
-  echo "  $STEP. Restart the service after any .env change:"
-  echo "       systemctl --user restart remote-cli-harness.service"
-  STEP=$((STEP + 1))
-  echo "  $STEP. Follow logs:"
-  echo "       journalctl --user -u remote-cli-harness.service -f"
+  echo "Config & logs: remote-cli-harness setup | systemctl --user restart remote-cli-harness.service"
+  echo "               journalctl --user -u remote-cli-harness.service -f"
 else
-  echo "  $STEP. Run the daemon directly:"
-  echo "       $BIN_PATH"
+  echo "Config & run:  remote-cli-harness setup | $BIN_PATH"
 fi
-STEP=$((STEP + 1))
-echo "  $STEP. If TELEGRAM_ALLOWED_CHAT_IDS is empty, message /whoami to your bot on Telegram,"
-echo "     add the printed Chat ID to $ENV_FILE, and restart."
-STEP=$((STEP + 1))
-echo "  $STEP. Start a tmux session (for example: tmux new -s dev) and send /sessions in Telegram."

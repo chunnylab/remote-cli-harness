@@ -255,7 +255,9 @@ type tgCallbackQuery struct {
 }
 
 type tgChat struct {
-	ID int64 `json:"id"`
+	ID      int64  `json:"id"`
+	Type    string `json:"type"`
+	IsForum bool   `json:"is_forum"`
 }
 
 type tgBotCommand struct {
@@ -589,16 +591,33 @@ func replyTopic(ctx context.Context) int64 {
 	return topic
 }
 
-func whoamiReply(chatID, topicID int64, bootstrap bool) string {
+func whoamiReply(chatID, topicID int64, bootstrap, isForum bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Chat ID: %d", chatID)
 	if topicID != 0 {
 		fmt.Fprintf(&b, "\nTopic ID: %d (optional fallback: WATCH_TOPIC_ID=%d)", topicID, topicID)
 	}
+	if !isForum {
+		b.WriteString("\n\nWarning: Topics is not enabled in this chat. Enable Topics (Group -> ... -> Manage Group -> Topics) before using sessions, then re-check /whoami because the group ID changes to -100...")
+	}
 	if bootstrap {
 		fmt.Fprintf(&b, "\n\nAdd TELEGRAM_ALLOWED_CHAT_IDS=%d to ~/.config/remote-cli-harness/.env and restart remote-cli-harness.", chatID)
 	}
 	return b.String()
+}
+
+func topicsRequiredReply(chat tgChat) tmuxremote.Reply {
+	reason := "This group does not have Topics enabled."
+	if chat.Type == "private" {
+		reason = "Direct messages are not supported."
+	}
+	return tmuxremote.Reply{
+		Text: "<b>Topics Required (Must Have)</b>\n" +
+			reason + " <code>remote-cli-harness</code> requires a Telegram group with <b>Topics</b> enabled so each tmux session gets its own thread.\n\n" +
+			"How to enable:\n" +
+			"1. Open your Telegram group -> tap <code>...</code> -> <b>Manage Group</b> -> enable <b>Topics</b>.\n" +
+			"2. Enabling Topics changes the group ID to <code>-100...</code>. Send <code>/whoami</code> in the group, update <code>TELEGRAM_ALLOWED_CHAT_IDS</code> in <code>.env</code> if needed, and restart.",
+	}
 }
 
 func stripBotMention(text string) string {
@@ -676,6 +695,12 @@ func (a *App) onCallbackQuery(ctx context.Context, cq *tgCallbackQuery) {
 		return
 	}
 	ctx = withReplyTopic(ctx, cq.Message.MessageThreadID)
+	if !cq.Message.Chat.IsForum {
+		log.Printf("Rejected non-forum callback chat_id=%d type=%s", chatID, cq.Message.Chat.Type)
+		a.answerCallback(ctx, cq.ID, "Topics required")
+		_ = a.sendReply(ctx, chatID, topicsRequiredReply(cq.Message.Chat))
+		return
+	}
 
 	if cq.Data == "cmd:status" {
 		a.answerCallback(ctx, cq.ID, "Status")
@@ -706,7 +731,7 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 	norm := stripBotMention(text)
 
 	if len(a.cfg.AllowedChatIDs) == 0 && norm == "/whoami" {
-		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{Text: whoamiReply(chatID, msg.MessageThreadID, true)})
+		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{Text: whoamiReply(chatID, msg.MessageThreadID, true, msg.Chat.IsForum)})
 		return
 	}
 	if !a.isAllowed(chatID) {
@@ -715,7 +740,12 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 	}
 	a.trackMessage(chatID, msg.MessageThreadID, msg.MessageID)
 	if norm == "/whoami" {
-		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{Text: whoamiReply(chatID, msg.MessageThreadID, false)})
+		_ = a.sendReply(ctx, chatID, tmuxremote.Reply{Text: whoamiReply(chatID, msg.MessageThreadID, false, msg.Chat.IsForum)})
+		return
+	}
+	if !msg.Chat.IsForum {
+		log.Printf("Rejected non-forum chat_id=%d type=%s", chatID, msg.Chat.Type)
+		_ = a.sendReply(ctx, chatID, topicsRequiredReply(msg.Chat))
 		return
 	}
 	if norm == "/clear" {

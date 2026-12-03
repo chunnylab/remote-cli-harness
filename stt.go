@@ -52,6 +52,11 @@ func (a *App) onVoiceMessage(ctx context.Context, msg *tgMessage) {
 		log.Printf("Blocked unauthorized voice chat_id=%d", chatID)
 		return
 	}
+	if !msg.Chat.IsForum {
+		log.Printf("Rejected non-forum voice chat_id=%d type=%s", chatID, msg.Chat.Type)
+		_ = a.sendReply(ctx, chatID, topicsRequiredReply(msg.Chat))
+		return
+	}
 	a.trackMessage(chatID, msg.MessageThreadID, msg.MessageID)
 
 	if !a.sttConfigured() {

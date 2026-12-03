@@ -136,7 +136,7 @@ func TestOnVoiceMessageFlow(t *testing.T) {
 	app.onVoiceMessage(context.Background(), &tgMessage{
 		MessageID:       10,
 		MessageThreadID: 159,
-		Chat:            tgChat{ID: 123},
+		Chat:            tgChat{ID: 123, Type: "supergroup", IsForum: true},
 		Voice:           &tgAudioFile{FileID: "file-1", Duration: 1},
 	})
 
