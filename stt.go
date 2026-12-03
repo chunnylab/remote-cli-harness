@@ -118,6 +118,9 @@ func (a *App) onVoiceMessage(ctx context.Context, msg *tgMessage) {
 		ID:      msg.MessageID,
 		Text:    text,
 	}); handled {
+		if reply.Text == "" && len(reply.Buttons) == 0 {
+			return
+		}
 		msgText := fmt.Sprintf("🎙️ <i>%s</i>", tmuxremote.Escape(text))
 		if reply.Text != "" {
 			msgText += "\n\n" + reply.Text
