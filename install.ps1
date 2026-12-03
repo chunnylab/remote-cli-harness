@@ -48,4 +48,6 @@ if ($hasLocalRepo) {
     wsl.exe bash -lc "command -v git >/dev/null || (sudo apt-get update && sudo apt-get install -y git); mkdir -p ~/.local/src && if [ -d ~/.local/src/remote-cli-harness/.git ]; then git -C ~/.local/src/remote-cli-harness pull --ff-only; else git clone '$repoUrl' ~/.local/src/remote-cli-harness; fi && cd ~/.local/src/remote-cli-harness && chmod +x install.sh install-stt.sh && ./install.sh $flagStr"
 }
 
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) {
+    throw "Installer exited with code $LASTEXITCODE"
+}
