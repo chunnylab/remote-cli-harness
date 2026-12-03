@@ -159,8 +159,12 @@ func validateChatIDs(s string) (string, error) {
 func (s *setupIO) prompt(label string) (string, error) {
 	fmt.Fprint(s.out, label)
 	line, err := s.in.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
+	if err != nil && errors.Is(err, io.EOF) && line != "" {
+		return strings.TrimSpace(line), nil
+	}
+	if err != nil {
+		// Without this an empty answer loops forever when stdin is closed, such as in docker compose run without -it.
+		return "", fmt.Errorf("setup needs an interactive terminal (stdin closed): %w", err)
 	}
 	return strings.TrimSpace(line), nil
 }
@@ -473,7 +477,10 @@ func (s *setupIO) run(ctx context.Context, envPath string) error {
 		uname, fname, err := s.verifyToken(ctx, token)
 		if err != nil {
 			fmt.Fprintf(s.out, "failed (%v)\n", err)
-			retry, _ := s.prompt("   Try a different token? [Y/n]: ")
+			retry, err := s.prompt("   Try a different token? [Y/n]: ")
+			if err != nil {
+				return err
+			}
 			if retry == "" || strings.EqualFold(retry, "y") {
 				continue
 			}

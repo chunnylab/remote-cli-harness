@@ -1,6 +1,12 @@
+# Optional settings, as environment variables of the shell that runs docker compose:
+#   WORKSPACE_DIR   host folder the agents work in, mounted at /workspace (default: this repository)
+#   AGENT_PACKAGES  extra Debian packages baked into the image, e.g. "git curl nodejs npm"
 services:
   remote-cli-harness:
-    build: .
+    build:
+      context: .
+      args:
+        AGENT_PACKAGES: ${AGENT_PACKAGES:-}
     image: remote-cli-harness:latest
     container_name: remote-cli-harness
     init: true

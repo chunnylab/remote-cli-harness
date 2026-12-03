@@ -15,4 +15,14 @@ if [[ ! -f "$ENV_FILE" && -f /etc/remote-cli-harness/.env.example ]]; then
   fi
 fi
 
+# Without a token the daemon exits at once and restart: unless-stopped would loop on it,
+# which also blocks `docker exec` and `docker cp`. Idling keeps the container reachable for setup.
+if [[ $# -eq 0 && -z "${TELEGRAM_BOT_TOKEN:-}" ]] && ! grep -qE '^TELEGRAM_BOT_TOKEN=.+' "$ENV_FILE" 2>/dev/null; then
+  echo "remote-cli-harness: TELEGRAM_BOT_TOKEN is not set, so the bot is not running."
+  echo "Configure it, then restart the container:"
+  echo "  docker exec -it remote-cli-harness remote-cli-harness setup"
+  echo "  docker compose restart"
+  exec sleep infinity
+fi
+
 exec /usr/local/bin/remote-cli-harness "$@"

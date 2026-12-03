@@ -14,6 +14,7 @@ CONFIG_DIR="${CONFIG_DIR:-$HOME/.config/remote-cli-harness}"
 ENV_FILE="$CONFIG_DIR/.env"
 
 MODEL_CHOICE="edge"
+TYPHOON_ASR_COMMIT="${TYPHOON_ASR_COMMIT:-0974c697eea4070981d3eb13adced1e06113a1d3}"
 FORCE=0
 UNINSTALL=0
 SKIP_RESTART=0
@@ -211,11 +212,14 @@ case "$MODEL_CHOICE" in
     MODEL_NAME="typhoon-asr-edge"
     HF_URL="https://huggingface.co/typhoon-ai/typhoon-asr-edge/resolve/main/typhoon_asr_edge.nemo"
     NEMO_FILE="typhoon_asr_edge.nemo"
+    # Upstream fits its keyword verifiers to this exact checkpoint.
+    NEMO_SHA256="5a66e44bf6467c91ca01898cd166c7c57dc1482f5da66026fc87102fd78aa3b9"
     ;;
   realtime)
     MODEL_NAME="typhoon-asr-realtime"
     HF_URL="https://huggingface.co/typhoon-ai/typhoon-asr-realtime/resolve/main/typhoon-asr-realtime.nemo"
     NEMO_FILE="typhoon-asr-realtime.nemo"
+    NEMO_SHA256="d3b731545a0a5cc9841e6b0fcb54cc87a38feae30cb987bb279a57b6734cbce2"
     ;;
   *)
     die "Unsupported --model '$MODEL_CHOICE' (use 'edge' or 'realtime')."
@@ -250,8 +254,11 @@ fi
 if [[ "$NEED_BUILD" -eq 1 || "$NEED_EXPORT" -eq 1 ]]; then
   WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/typhoon-stt-install.XXXXXX")"
   trap 'rm -rf "$WORK_DIR"' EXIT
-  info "Cloning typhoon-asr-inference..."
-  git clone --depth 1 https://github.com/pongib/typhoon-asr-inference "$WORK_DIR/repo" >/dev/null 2>&1
+  info "Fetching typhoon-asr-inference at $TYPHOON_ASR_COMMIT..."
+  # Pinned so the engine matches the one measured in README.md; override TYPHOON_ASR_COMMIT to move.
+  git init -q "$WORK_DIR/repo"
+  git -C "$WORK_DIR/repo" fetch -q --depth 1 https://github.com/pongib/typhoon-asr-inference "$TYPHOON_ASR_COMMIT"
+  git -C "$WORK_DIR/repo" checkout -q --detach FETCH_HEAD
 fi
 
 if [[ "$NEED_BUILD" -eq 1 ]]; then
@@ -285,6 +292,9 @@ if [[ "$NEED_EXPORT" -eq 1 ]]; then
 
   info "Downloading $NEMO_FILE from Hugging Face..."
   curl -fsSL -o "$WORK_DIR/$NEMO_FILE" "$HF_URL"
+  ACTUAL_SHA="$(sha256sum "$WORK_DIR/$NEMO_FILE" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "$WORK_DIR/$NEMO_FILE" | cut -d' ' -f1)"
+  [[ "$ACTUAL_SHA" == "$NEMO_SHA256" ]] || \
+    die "$NEMO_FILE has sha256 $ACTUAL_SHA, expected $NEMO_SHA256. Hugging Face serves a different checkpoint than the one this plugin was tested with."
 
   EXPORT_SCRIPT="$WORK_DIR/repo/engine/tools/export_weights.py"
   info "Exporting weights to $MODEL_DIR..."

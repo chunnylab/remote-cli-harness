@@ -12,7 +12,10 @@ if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
     return
 }
 
-$distros = @(wsl.exe -l -q 2>$null | Where-Object { $_ -and $_.Trim() -ne "" })
+# wsl.exe prints UTF-16, which Windows PowerShell 5.1 reads with a NUL after every character,
+# and Docker Desktop registers its own docker-desktop distros that cannot run the uninstaller.
+$rawDistros = (wsl.exe -l -q 2>$null | Out-String) -replace "`0", ""
+$distros = @($rawDistros -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notlike "docker-desktop*" })
 if ($distros.Count -eq 0) {
     Write-Host "[remote-cli-harness] No WSL Linux distribution found; nothing to uninstall." -ForegroundColor Yellow
     return

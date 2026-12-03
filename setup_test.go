@@ -190,3 +190,25 @@ func TestRunDetectChatIDAppendsAndRestoresService(t *testing.T) {
 		t.Fatalf("chat IDs = %q", saved["TELEGRAM_ALLOWED_CHAT_IDS"])
 	}
 }
+
+// Before the fix this looped forever: an empty token answer from a closed stdin
+// counted as "yes, try another token".
+func TestSetupExitsWhenStdinIsClosed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	envPath := filepath.Join(t.TempDir(), ".env")
+	var out bytes.Buffer
+	ioCfg := &setupIO{
+		in:         bufio.NewReader(strings.NewReader("")),
+		out:        &out,
+		httpClient: srv.Client(),
+		apiBase:    srv.URL,
+	}
+	err := ioCfg.run(context.Background(), envPath)
+	if err == nil || !strings.Contains(err.Error(), "interactive terminal") {
+		t.Fatalf("expected interactive terminal error, got %v\noutput:\n%s", err, out.String())
+	}
+}
