@@ -28,8 +28,10 @@
 **Linux and WSL2:**
 
 ```bash
-systemctl --user status remote-cli-harness.service
-journalctl --user -u remote-cli-harness.service -f
+remote-cli-harness doctor
+remote-cli-harness status
+remote-cli-harness logs -f
+remote-cli-harness restart
 ```
 
 **Docker:**

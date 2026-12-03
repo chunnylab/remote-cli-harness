@@ -152,6 +152,10 @@ func printCLIUsage() {
 	fmt.Println("  run              Start the Telegram remote CLI daemon (default)")
 	fmt.Println("  setup [--env f]  Interactive setup wizard for Telegram token, chat ID, harnesses, and MFA")
 	fmt.Println("  detect-chat-id   Auto-detect a Telegram Group or DM Chat ID from the next message")
+	fmt.Println("  doctor [--env f] Check config, tmux, systemd service, STT, and Telegram Topics")
+	fmt.Println("  status           Show version, config path, and systemd service status")
+	fmt.Println("  logs [-f] [-n N] Show systemd journal logs for the service")
+	fmt.Println("  restart          Restart the systemd user service")
 	fmt.Println("  update [--force] Pull latest changes, rebuild, and restart the service")
 	fmt.Println("  uninstall        Stop service and remove installed binary, STT, and config")
 	fmt.Println("  version          Print the installed build commit")
@@ -172,6 +176,26 @@ func main() {
 		case "detect-chat-id":
 			if err := runDetectChatID(ctx, os.Args[2:]); err != nil {
 				log.Fatalf("detect-chat-id failed: %v", err)
+			}
+			return
+		case "doctor":
+			if err := runDoctor(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("doctor failed: %v", err)
+			}
+			return
+		case "status":
+			if err := runStatus(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("status failed: %v", err)
+			}
+			return
+		case "logs":
+			if err := runLogs(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("logs failed: %v", err)
+			}
+			return
+		case "restart":
+			if err := runRestart(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("restart failed: %v", err)
 			}
 			return
 		case "update":
