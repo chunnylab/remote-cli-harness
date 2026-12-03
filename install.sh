@@ -4,6 +4,7 @@ set -euo pipefail
 # Installer for remote-cli-harness (remote control for any CLI coding agent harness in tmux).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ORIG_ARGS=("$@")
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/lib/remote-cli-harness}"
 BIN_PATH="$INSTALL_DIR/remote-cli-harness"
 LINK_DIR="${LINK_DIR:-$HOME/.local/bin}"
@@ -86,7 +87,20 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   exit 0
 fi
 
-# 1. Check prerequisites
+# 1. Check OS & prerequisites
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW*|MSYS*|CYGWIN*)
+    if command -v wsl.exe >/dev/null 2>&1; then
+      info "Detected Windows shell; forwarding to WSL..."
+      WSL_SCRIPT="$(wsl.exe wslpath -a "$SCRIPT_DIR/install.sh" 2>/dev/null | tr -d '\r' || true)"
+      if [[ -n "$WSL_SCRIPT" ]]; then
+        exec wsl.exe bash "$WSL_SCRIPT" "${ORIG_ARGS[@]}"
+      fi
+    fi
+    die "Windows requires WSL2 (Ubuntu). Run install.ps1 from PowerShell or run this script inside WSL2."
+    ;;
+esac
+
 command -v go >/dev/null 2>&1 || die "Go 1.24+ is required. Install from https://go.dev/dl/"
 command -v tmux >/dev/null 2>&1 || die "tmux is required. Install it with your package manager (e.g. apt install tmux)."
 
@@ -203,7 +217,11 @@ fi
 # 6b. Optional Voice STT plugin
 if [[ "$WITH_STT" -eq 1 ]]; then
   echo ""
-  "$SCRIPT_DIR/install-stt.sh"
+  STT_ARGS=()
+  if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
+    STT_ARGS+=(--yes)
+  fi
+  "$SCRIPT_DIR/install-stt.sh" "${STT_ARGS[@]}"
 fi
 
 # 7. Summary and next steps
