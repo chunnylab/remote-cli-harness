@@ -15,6 +15,7 @@ SERVICE_FILE="$SERVICE_DIR/remote-cli-harness.service"
 
 NON_INTERACTIVE=0
 NO_SYSTEMD=0
+WITH_STT=0
 UNINSTALL=0
 PURGE=0
 KEEP_CONFIG=0
@@ -26,6 +27,7 @@ Usage: ./install.sh [options]
 Options:
   --non-interactive   Skip interactive .env prompts (use existing .env or template)
   --no-systemd        Skip installing and starting the systemd user service
+  --with-stt          Also install optional on-demand Voice STT plugin (typhoon-asr)
   --uninstall         Stop service and remove installed binary (prompts to remove config)
   --purge             With --uninstall, remove ~/.config/remote-cli-harness without prompting
   --keep-config       With --uninstall, keep ~/.config/remote-cli-harness without prompting
@@ -41,6 +43,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --no-systemd)      NO_SYSTEMD=1; shift ;;
+    --with-stt)        WITH_STT=1; shift ;;
     --uninstall)       UNINSTALL=1; shift ;;
     --purge)           PURGE=1; shift ;;
     --keep-config)     KEEP_CONFIG=1; shift ;;
@@ -195,6 +198,12 @@ if [[ "$SYSTEMD_INSTALLED" -eq 1 ]]; then
   else
     warn "TELEGRAM_BOT_TOKEN is empty in $ENV_FILE; service was enabled but not started."
   fi
+fi
+
+# 6b. Optional Voice STT plugin
+if [[ "$WITH_STT" -eq 1 ]]; then
+  echo ""
+  "$SCRIPT_DIR/install-stt.sh"
 fi
 
 # 7. Summary and next steps

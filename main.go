@@ -25,12 +25,17 @@ import (
 )
 
 type Config struct {
-	TelegramToken  string
-	AllowedChatIDs map[int64]bool
-	SayPrograms    []string
-	UnlockMinutes  int
-	TOTPSecret     string
-	WatchTopicID   int64
+	TelegramToken   string
+	AllowedChatIDs  map[int64]bool
+	SayPrograms     []string
+	UnlockMinutes   int
+	TOTPSecret      string
+	WatchTopicID    int64
+	STTBin          string
+	STTModel        string
+	STTKeywords     string
+	STTCmd          string
+	STTChunkSeconds int
 }
 
 type chatTopicKey struct {
@@ -83,8 +88,13 @@ func loadConfig() *Config {
 		AllowedChatIDs: make(map[int64]bool),
 		SayPrograms:    parseList(os.Getenv("SAY_PROGRAMS"), "claude"),
 		UnlockMinutes:  envInt("UNLOCK_MINUTES"),
-		TOTPSecret:     strings.TrimSpace(os.Getenv("TOTP_SECRET")),
-		WatchTopicID:   envInt64("WATCH_TOPIC_ID"),
+		TOTPSecret:      strings.TrimSpace(os.Getenv("TOTP_SECRET")),
+		WatchTopicID:    envInt64("WATCH_TOPIC_ID"),
+		STTBin:          strings.TrimSpace(os.Getenv("STT_BIN")),
+		STTModel:        strings.TrimSpace(os.Getenv("STT_MODEL")),
+		STTKeywords:     strings.TrimSpace(os.Getenv("STT_KEYWORDS")),
+		STTCmd:          strings.TrimSpace(os.Getenv("STT_CMD")),
+		STTChunkSeconds: envInt("STT_CHUNK_SECONDS"),
 	}
 	if v := strings.TrimSpace(os.Getenv("WATCH_TOPIC_ID")); v != "" && cfg.WatchTopicID == 0 {
 		log.Printf("WATCH_TOPIC_ID=%q is not a number: /attach will fall back to the current chat", v)
@@ -220,10 +230,12 @@ type tgUpdate struct {
 }
 
 type tgMessage struct {
-	MessageID       int64  `json:"message_id"`
-	MessageThreadID int64  `json:"message_thread_id"`
-	Chat            tgChat `json:"chat"`
-	Text            string `json:"text"`
+	MessageID       int64        `json:"message_id"`
+	MessageThreadID int64        `json:"message_thread_id"`
+	Chat            tgChat       `json:"chat"`
+	Text            string       `json:"text"`
+	Voice           *tgAudioFile `json:"voice"`
+	Audio           *tgAudioFile `json:"audio"`
 }
 
 type tgCallbackQuery struct {
@@ -539,6 +551,8 @@ func (a *App) runTelegramLoop(ctx context.Context) {
 				a.onCallbackQuery(ctx, upd.CallbackQuery)
 			case upd.Message != nil && strings.TrimSpace(upd.Message.Text) != "":
 				a.onTelegramMessage(ctx, upd.Message)
+			case upd.Message != nil && (upd.Message.Voice != nil || upd.Message.Audio != nil):
+				a.onVoiceMessage(ctx, upd.Message)
 			}
 		}
 	}
@@ -599,12 +613,13 @@ func (a *App) statusReply() tmuxremote.Reply {
 	}
 	return tmuxremote.Reply{
 		Text: fmt.Sprintf(
-			"<b>remote-cli-harness status</b>\n- Uptime: %s\n- Heap: %.1f MB\n- Active attached streams: %d\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Fallback topic (WATCH_TOPIC_ID): %d",
+			"<b>remote-cli-harness status</b>\n- Uptime: %s\n- Heap: %.1f MB\n- Active attached streams: %d\n- Allowed harnesses (SAY_PROGRAMS): %s\n- TOTP MFA (/unlock): %s\n- Voice STT: %s\n- Fallback topic (WATCH_TOPIC_ID): %d",
 			time.Since(a.startTime).Round(time.Second),
 			float64(m.Alloc)/1024/1024,
 			a.remote.ActiveCount(),
 			tmuxremote.Escape(strings.Join(a.cfg.SayPrograms, ", ")),
 			totpState,
+			tmuxremote.Escape(a.sttStatus()),
 			a.cfg.WatchTopicID,
 		),
 		Buttons: [][]tmuxremote.Button{
