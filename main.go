@@ -153,6 +153,7 @@ func printCLIUsage() {
 	fmt.Println("  setup [--env f]  Interactive setup wizard for Telegram token, chat ID, harnesses, and MFA")
 	fmt.Println("  detect-chat-id   Auto-detect a Telegram Group or DM Chat ID from the next message")
 	fmt.Println("  update [--force] Pull latest changes, rebuild, and restart the service")
+	fmt.Println("  uninstall        Stop service and remove installed binary, STT, and config")
 	fmt.Println("  version          Print the installed build commit")
 	fmt.Println("  help             Show this help message")
 }
@@ -176,6 +177,11 @@ func main() {
 		case "update":
 			if err := runUpdate(ctx, os.Args[2:]); err != nil {
 				log.Fatalf("update failed: %v", err)
+			}
+			return
+		case "uninstall":
+			if err := runUninstall(ctx, os.Args[2:]); err != nil {
+				log.Fatalf("uninstall failed: %v", err)
 			}
 			return
 		case "version", "-v", "--version":

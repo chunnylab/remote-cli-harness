@@ -181,10 +181,14 @@ Pass `--with-stt` to also update `typhoon-asr`, or `--force` to rebuild even whe
 
 `uninstall.bat` / `uninstall.ps1` also accept `-KeepStt`, `-KeepConfig`, `-Purge`, and `-NonInteractive`.
 
-**Linux, WSL2, or macOS (inside the repository directory):**
+**Linux, WSL2, or macOS:**
+
+```bash
+remote-cli-harness uninstall --purge
+```
+
+Use `--keep-config` instead of `--purge` to keep `~/.config/remote-cli-harness`, or `--keep-stt` to keep `typhoon-asr`. If the binary is unavailable, run from the repository directory instead:
 
 ```bash
 ./install-stt.sh --uninstall --skip-restart && ./uninstall.sh --purge
 ```
-
-Use `--keep-config` instead of `--purge` to keep `~/.config/remote-cli-harness`.
