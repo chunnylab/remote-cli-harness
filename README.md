@@ -12,6 +12,9 @@ Control CLI coding agents (Claude Code, Antigravity CLI, Codex, OpenCode) inside
 - **Works with any harness or custom model**: Bridges `tmux` directly, so custom model providers (such as Z.AI GLM on Claude Code) work without vendor-specific remote UIs.
 - **Zero open ports and zero external Go dependencies**: Connects outbound to Telegram over HTTPS long-polling (`go.mod` uses the Go standard library only).
 
+## Example Video
+https://youtu.be/guGeeRzMu8U
+
 ## Quick Start
 
 ### 1. Install
