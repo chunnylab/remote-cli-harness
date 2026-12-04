@@ -13,7 +13,8 @@ Control CLI coding agents (Claude Code, Antigravity CLI, Codex, OpenCode) inside
 - **Zero open ports and zero external Go dependencies**: Connects outbound to Telegram over HTTPS long-polling (`go.mod` uses the Go standard library only).
 
 ## Example Video
-https://youtu.be/guGeeRzMu8U
+
+[![Watch the example video](https://img.youtube.com/vi/guGeeRzMu8U/maxresdefault.jpg)](https://youtu.be/guGeeRzMu8U)
 
 ## Quick Start
 
