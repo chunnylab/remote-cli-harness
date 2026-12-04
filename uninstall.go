@@ -126,7 +126,7 @@ func stopAndRemoveSystemdService(ctx context.Context, opts uninstallOptions, out
 	}
 
 	if hasSystemctl && opts.runCmd != nil {
-		if err := opts.runCmd(ctx, "systemctl", "--user", "status"); err == nil {
+		if err := opts.runCmd(ctx, "systemctl", "--user", "show-environment"); err == nil {
 			_ = opts.runCmd(ctx, "systemctl", "--user", "disable", "--now", "remote-cli-harness.service")
 			_ = os.Remove(serviceFile)
 			_ = opts.runCmd(ctx, "systemctl", "--user", "daemon-reload")

@@ -21,6 +21,8 @@ if ($distros.Count -eq 0) {
     return
 }
 
+$targetDistro = $distros[0]
+
 $flags = @()
 if ($Purge) { $flags += "--purge" }
 if ($KeepConfig) { $flags += "--keep-config" }
@@ -31,18 +33,19 @@ $hasLocalRepo = $PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "uninstal
 
 if ($hasLocalRepo) {
     $winPath = $PSScriptRoot -replace "\\", "/"
-    $wslDir = (wsl.exe wslpath -a "$winPath" 2>$null).Trim()
+    $wslDir = (wsl.exe -d $targetDistro wslpath -a "$winPath" 2>$null).Trim()
     if (-not $wslDir) {
         throw "Failed to map '$PSScriptRoot' to a WSL path."
     }
+    $escapedWslDir = $wslDir -replace "'", "'\"'\"'"
     $sttCmd = if (-not $KeepStt) { "if [ -x ./install-stt.sh ]; then ./install-stt.sh --uninstall --skip-restart; fi && " } else { "" }
-    Write-Host "[remote-cli-harness] Running uninstaller inside WSL ($wslDir)..."
-    wsl.exe bash -lc "cd '$wslDir' && sed -i 's/\r$//' install.sh install-stt.sh uninstall.sh 2>/dev/null || true && chmod +x install.sh install-stt.sh uninstall.sh && ${sttCmd}./uninstall.sh $flagStr"
+    Write-Host "[remote-cli-harness] Running uninstaller inside WSL ($targetDistro: $wslDir)..."
+    wsl.exe -d $targetDistro bash -lc "cd '$escapedWslDir' && sed -i 's/\r$//' install.sh install-stt.sh uninstall.sh 2>/dev/null || true && chmod +x install.sh install-stt.sh uninstall.sh && ${sttCmd}./uninstall.sh $flagStr"
 } else {
     $sttCmd = if (-not $KeepStt) { "if [ -x ~/.local/src/remote-cli-harness/install-stt.sh ]; then ~/.local/src/remote-cli-harness/install-stt.sh --uninstall --skip-restart; fi && " } else { "" }
     $purgeSrc = if ($Purge) { " && rm -rf ~/.local/src/remote-cli-harness" } else { "" }
-    Write-Host "[remote-cli-harness] Uninstalling from WSL..."
-    wsl.exe bash -lc "if [ -x ~/.local/src/remote-cli-harness/uninstall.sh ]; then ${sttCmd}~/.local/src/remote-cli-harness/uninstall.sh $flagStr${purgeSrc}; else systemctl --user disable --now remote-cli-harness.service 2>/dev/null || true; rm -f ~/.config/systemd/user/remote-cli-harness.service ~/.local/bin/remote-cli-harness ~/.local/lib/remote-cli-harness/remote-cli-harness ~/.local/bin/typhoon-asr; rm -rf ~/.local/share/typhoon-asr; fi"
+    Write-Host "[remote-cli-harness] Uninstalling from WSL ($targetDistro)..."
+    wsl.exe -d $targetDistro bash -lc "if [ -x ~/.local/src/remote-cli-harness/uninstall.sh ]; then ${sttCmd}~/.local/src/remote-cli-harness/uninstall.sh $flagStr${purgeSrc}; else systemctl --user disable --now remote-cli-harness.service 2>/dev/null || true; rm -f ~/.config/systemd/user/remote-cli-harness.service ~/.local/bin/remote-cli-harness ~/.local/lib/remote-cli-harness/remote-cli-harness ~/.local/bin/typhoon-asr; rm -rf ~/.local/share/typhoon-asr; fi"
 }
 
 if ($LASTEXITCODE -ne 0) {

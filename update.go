@@ -165,7 +165,7 @@ func runUpdate(ctx context.Context, args []string) error {
 
 	fmt.Println("Downloading latest source archive...")
 	dl := exec.CommandContext(ctx, "bash", "-c",
-		fmt.Sprintf("curl -fsSL %q | tar -xz -C %q", archiveTarURL, tmpDir))
+		`curl -fsSL "$1" | tar -xz -C "$2"`, "_", archiveTarURL, tmpDir)
 	dl.Stdout = os.Stdout
 	dl.Stderr = os.Stderr
 	if err := dl.Run(); err != nil {

@@ -275,7 +275,7 @@ if [[ "$WITH_STT" -eq 1 ]]; then
   if [[ "$NON_INTERACTIVE" -eq 1 ]]; then
     STT_ARGS+=(--yes)
   fi
-  "$SCRIPT_DIR/install-stt.sh" "${STT_ARGS[@]}"
+  CONFIG_DIR="$CONFIG_DIR" BIN_DIR="$LINK_DIR" "$SCRIPT_DIR/install-stt.sh" "${STT_ARGS[@]}"
 fi
 
 # 7. Summary and setup guidance

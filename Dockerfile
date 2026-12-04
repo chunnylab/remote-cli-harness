@@ -38,7 +38,11 @@ COPY --from=stt-builder /out/typhoon-asr /usr/local/bin/typhoon-asr
 COPY --from=stt-exporter /out/typhoon-asr-edge /opt/typhoon-asr/models/typhoon-asr-edge
 COPY .env.example /etc/remote-cli-harness/.env.example
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+    && useradd -m -u 1000 -s /bin/bash harness \
+    && mkdir -p /home/harness/.config/remote-cli-harness /workspace \
+    && chown -R harness:harness /home/harness /workspace
 
+USER harness
 WORKDIR /workspace
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

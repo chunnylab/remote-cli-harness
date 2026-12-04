@@ -99,7 +99,7 @@ func TestExecuteUninstallPurge(t *testing.T) {
 
 	gotCmds := strings.Join(*cmds, "\n")
 	for _, want := range []string{
-		"systemctl --user status",
+		"systemctl --user show-environment",
 		"systemctl --user disable --now remote-cli-harness.service",
 		"systemctl --user daemon-reload",
 	} {

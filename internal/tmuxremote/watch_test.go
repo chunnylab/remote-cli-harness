@@ -71,7 +71,7 @@ func TestWatchRunsUntilStopped(t *testing.T) {
 		watcher: &watcher{},
 		bound:   map[int64]string{},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
-			if argv[0] != "capture-pane" || argv[4] != "a440" {
+			if argv[0] != "capture-pane" || argv[4] != "=a440" {
 				t.Errorf("unexpected tmux call %v", argv)
 			}
 			screen := screens[0]
@@ -199,7 +199,7 @@ func TestWatchGivesUpOnlyAfterFailuresLast(t *testing.T) {
 		watcher: &watcher{},
 		bound:   map[int64]string{},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
-			if argv[4] == "a440" && fails > 0 {
+			if argv[4] == "=a440" && fails > 0 {
 				fails++
 				return "", errors.New("tmux error: can't find session: a440")
 			}

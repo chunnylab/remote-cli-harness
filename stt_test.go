@@ -277,7 +277,7 @@ func TestOnVoiceMessageLiveTopicSilent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(rawLog), "send-keys -t dev -l -- ทดสอบส่งเสียง") {
+	if !strings.Contains(string(rawLog), "send-keys -t =dev -l -- ทดสอบส่งเสียง") {
 		t.Fatalf("expected tmux send-keys with transcript, log=%q", string(rawLog))
 	}
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONFIG_DIR="/root/.config/remote-cli-harness"
+CONFIG_DIR="${HOME:-/home/harness}/.config/remote-cli-harness"
 ENV_FILE="$CONFIG_DIR/.env"
 
 mkdir -p "$CONFIG_DIR"

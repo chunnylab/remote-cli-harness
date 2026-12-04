@@ -30,6 +30,8 @@ if ($distros.Count -eq 0) {
     exit 1
 }
 
+$targetDistro = $distros[0]
+
 $flags = @()
 if (-not $NoStt) { $flags += "--with-stt" }
 if ($NonInteractive) { $flags += "--non-interactive" }
@@ -39,16 +41,17 @@ $hasLocalRepo = $PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "install.
 
 if ($hasLocalRepo) {
     $winPath = $PSScriptRoot -replace "\\", "/"
-    $wslDir = (wsl.exe wslpath -a "$winPath" 2>$null).Trim()
+    $wslDir = (wsl.exe -d $targetDistro wslpath -a "$winPath" 2>$null).Trim()
     if (-not $wslDir) {
         throw "Failed to map '$PSScriptRoot' to a WSL path."
     }
-    Write-Host "[remote-cli-harness] Running installer inside WSL ($wslDir)..."
-    wsl.exe bash -lc "cd '$wslDir' && sed -i 's/\r$//' install.sh install-stt.sh uninstall.sh 2>/dev/null || true && chmod +x install.sh install-stt.sh && ./install.sh $flagStr"
+    $escapedWslDir = $wslDir -replace "'", "'\"'\"'"
+    Write-Host "[remote-cli-harness] Running installer inside WSL ($targetDistro: $wslDir)..."
+    wsl.exe -d $targetDistro bash -lc "cd '$escapedWslDir' && sed -i 's/\r$//' install.sh install-stt.sh uninstall.sh 2>/dev/null || true && chmod +x install.sh install-stt.sh && ./install.sh $flagStr"
 } else {
-    Write-Host "[remote-cli-harness] Cloning and running installer inside WSL (~/.local/src/remote-cli-harness)..."
+    Write-Host "[remote-cli-harness] Cloning and running installer inside WSL ($targetDistro: ~/.local/src/remote-cli-harness)..."
     $repoUrl = "https://github.com/chunnylab/remote-cli-harness.git"
-    wsl.exe bash -lc "command -v git >/dev/null || (sudo apt-get update && sudo apt-get install -y git); mkdir -p ~/.local/src && if [ -d ~/.local/src/remote-cli-harness/.git ]; then git -C ~/.local/src/remote-cli-harness pull --ff-only; else git clone '$repoUrl' ~/.local/src/remote-cli-harness; fi && cd ~/.local/src/remote-cli-harness && chmod +x install.sh install-stt.sh && ./install.sh $flagStr"
+    wsl.exe -d $targetDistro bash -lc "command -v git >/dev/null || (sudo apt-get update && sudo apt-get install -y git); mkdir -p ~/.local/src && if [ -d ~/.local/src/remote-cli-harness/.git ]; then git -C ~/.local/src/remote-cli-harness pull --ff-only; else git clone '$repoUrl' ~/.local/src/remote-cli-harness; fi && cd ~/.local/src/remote-cli-harness && chmod +x install.sh install-stt.sh && ./install.sh $flagStr"
 }
 
 if ($LASTEXITCODE -ne 0) {

@@ -167,8 +167,7 @@ func (s *Service) HandleCallback(ctx context.Context, cb Callback) (reply Reply,
 		session := strings.TrimPrefix(data, "attach:")
 		r, err := s.attach(ctx, cb.ChatID, cb.TopicID, session)
 		if err != nil {
-			msg := Escape(err.Error())
-			return Reply{Text: msg}, msg, true
+			return Reply{Text: Escape(err.Error())}, err.Error(), true
 		}
 		return r, "Attached to " + session, true
 	case data == "close:all":
@@ -187,8 +186,7 @@ func (s *Service) HandleCallback(ctx context.Context, cb Callback) (reply Reply,
 		}
 		msg, err := s.sendKey(ctx, session, key)
 		if err != nil {
-			msg = Escape(err.Error())
-			return Reply{Text: msg}, msg, true
+			return Reply{Text: Escape(err.Error())}, err.Error(), true
 		}
 		return Reply{}, msg, true
 	}

@@ -12,7 +12,7 @@ services:
     init: true
     restart: unless-stopped
     volumes:
-      - remote-cli-config:/root/.config/remote-cli-harness
+      - remote-cli-config:/home/harness/.config/remote-cli-harness
       - ${WORKSPACE_DIR:-.}:/workspace
 
 volumes:

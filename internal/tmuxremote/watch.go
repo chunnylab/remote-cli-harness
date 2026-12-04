@@ -210,6 +210,13 @@ func (w *watcher) onAir(topic int64) bool {
 	return ok
 }
 
+func (w *watcher) isOwner(topic int64, owner any) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	cur, ok := w.streams[topic]
+	return ok && cur.owner == owner
+}
+
 func (w *watcher) stopTopic(topic int64, clearMessage bool) (*streamEntry, bool) {
 	w.mu.Lock()
 	entry, ok := w.streams[topic]
@@ -245,6 +252,11 @@ func (w *watcher) stopAll(clearMessage bool) []*streamEntry {
 }
 
 func liveButtons(session string, topicID int64) [][]Button {
+	if len(session) > 52 {
+		return [][]Button{
+			{{Text: "Close & Clear", Data: fmt.Sprintf("close:%d", topicID)}},
+		}
+	}
 	return [][]Button{
 		{
 			{Text: "Enter", Data: "key:" + session + ":Enter"},
@@ -265,6 +277,11 @@ func liveButtons(session string, topicID int64) [][]Button {
 }
 
 func stoppedButtons(session string) [][]Button {
+	if len(session) > 52 {
+		return [][]Button{
+			{{Text: "Sessions", Data: "cmd:sessions"}},
+		}
+	}
 	return [][]Button{
 		{
 			{Text: "Re-attach " + session, Data: "attach:" + session},
@@ -488,7 +505,7 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 	buttons := liveButtons(name, topicID)
 
 	snapshot := func() (string, string, error) {
-		out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-40", "-e")
+		out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", "="+name, "-S", "-40", "-e")
 		if err != nil {
 			return "", "", err
 		}
@@ -498,8 +515,10 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 
 	screen, screenHTML, err := snapshot()
 	if err != nil {
-		_, _ = s.tg.Send(ctx, chatID, topicID, err.Error(), nil)
-		s.unbind(topicID)
+		_, _ = s.tg.Send(ctx, chatID, topicID, Escape(err.Error()), nil)
+		if s.watcher.isOwner(topicID, entry.owner) {
+			s.unbind(topicID)
+		}
 		return
 	}
 	var messageID int64
@@ -510,7 +529,9 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 	})
 	if err != nil {
 		log.Printf("/attach send session=%s topic=%d error: %v", name, topicID, err)
-		s.unbind(topicID)
+		if s.watcher.isOwner(topicID, entry.owner) {
+			s.unbind(topicID)
+		}
 		return
 	}
 	defer func() {
@@ -527,7 +548,9 @@ func (s *Service) runWatch(ctx context.Context, entry *streamEntry) {
 		if err != nil {
 			log.Printf("/attach final edit session=%s error: %v", name, err)
 		}
-		s.unbind(topicID)
+		if s.watcher.isOwner(topicID, entry.owner) {
+			s.unbind(topicID)
+		}
 	}()
 
 	baseInterval := min(watchEvery*time.Duration(max(1, s.watcher.count())), watchSlowest)

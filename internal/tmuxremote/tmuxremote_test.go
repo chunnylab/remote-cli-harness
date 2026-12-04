@@ -97,9 +97,9 @@ func TestSendGuardAndSequence(t *testing.T) {
 			continue
 		}
 		want := [][]string{
-			{"if", "-t", "main", "-F", "#{pane_in_mode}", "send-keys -t main -X cancel"},
-			{"send-keys", "-t", "main", "-l", "--", "echo hi"},
-			{"send-keys", "-t", "main", "Enter"},
+			{"if", "-t", "=main", "-F", "#{pane_in_mode}", "send-keys -t =main -X cancel"},
+			{"send-keys", "-t", "=main", "-l", "--", "echo hi"},
+			{"send-keys", "-t", "=main", "Enter"},
 		}
 		if got := typed(*calls); strings.Join(flatten(got), ";") != strings.Join(flatten(want), ";") {
 			t.Fatalf("%s: sequence\n got %v\nwant %v", tc.name, got, want)
@@ -126,8 +126,8 @@ func TestSendKeyEnforcesUnlockGuard(t *testing.T) {
 		t.Fatalf("agent quick key failed: %q %v", msg, err)
 	}
 	want := [][]string{
-		{"if", "-t", "main", "-F", "#{pane_in_mode}", "send-keys -t main -X cancel"},
-		{"send-keys", "-t", "main", "Tab"},
+		{"if", "-t", "=main", "-F", "#{pane_in_mode}", "send-keys -t =main -X cancel"},
+		{"send-keys", "-t", "=main", "Tab"},
 	}
 	if got := typed(*agentCalls); strings.Join(flatten(got), ";") != strings.Join(flatten(want), ";") {
 		t.Fatalf("quick key sequence:\n got %v\nwant %v", got, want)

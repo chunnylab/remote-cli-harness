@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSetupHelpers(t *testing.T) {
@@ -210,5 +211,42 @@ func TestSetupExitsWhenStdinIsClosed(t *testing.T) {
 	err := ioCfg.run(context.Background(), envPath)
 	if err == nil || !strings.Contains(err.Error(), "interactive terminal") {
 		t.Fatalf("expected interactive terminal error, got %v\noutput:\n%s", err, out.String())
+	}
+}
+
+func TestFormatEnvFilePreservesSTTAndCustomKeys(t *testing.T) {
+	out := formatEnvFile(map[string]string{
+		"TELEGRAM_BOT_TOKEN":        "123:abc",
+		"TELEGRAM_ALLOWED_CHAT_IDS": "-100999",
+		"SAY_PROGRAMS":              "claude,agy",
+		"UNLOCK_MINUTES":            "10",
+		"STT_BIN":                   "/usr/local/bin/typhoon-asr",
+		"STT_MODEL":                 "/opt/model",
+		"CUSTOM_VAR":                "keep-me",
+	})
+	for _, want := range []string{
+		"STT_BIN=/usr/local/bin/typhoon-asr",
+		"STT_MODEL=/opt/model",
+		"CUSTOM_VAR=keep-me",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in formatted env:\n%s", want, out)
+		}
+	}
+}
+
+func TestSetupTgCallRedactsTokenOnNetworkError(t *testing.T) {
+	s := &setupIO{
+		apiBase: "http://127.0.0.1:1",
+		httpClient: &http.Client{
+			Timeout: time.Second,
+		},
+	}
+	_, err := s.tgCall(context.Background(), "999999:SUPER_SECRET_TOKEN", "getMe", nil)
+	if err == nil {
+		t.Fatal("expected network error")
+	}
+	if strings.Contains(err.Error(), "SUPER_SECRET_TOKEN") {
+		t.Fatalf("bot token leaked in error: %v", err)
 	}
 }

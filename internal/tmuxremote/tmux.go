@@ -155,7 +155,7 @@ func (s *Service) peek(ctx context.Context, arg string) string {
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return Escape(err.Error())
 	}
-	out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-"+strconv.Itoa(lines), "-e")
+	out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", "="+name, "-S", "-"+strconv.Itoa(lines), "-e")
 	if err != nil {
 		return Escape(err.Error())
 	}
@@ -167,7 +167,7 @@ func (s *Service) authorizePane(ctx context.Context, name string) (string, strin
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return "", Escape(err.Error()), false
 	}
-	prog, err := s.Tmux(ctx, "display", "-p", "-t", name, "#{pane_current_command}")
+	prog, err := s.Tmux(ctx, "display", "-p", "-t", "="+name, "#{pane_current_command}")
 	if err != nil {
 		return "", Escape(err.Error()), false
 	}
@@ -198,9 +198,9 @@ func (s *Service) send(ctx context.Context, arg string, quiet bool) string {
 	for _, argv := range [][]string{
 		// A pane in copy mode (mouse scroll) routes keys through its own key
 		// table instead of the app, so leave the mode before typing.
-		{"if", "-t", name, "-F", "#{pane_in_mode}", "send-keys -t " + name + " -X cancel"},
-		{"send-keys", "-t", name, "-l", "--", msg},
-		{"send-keys", "-t", name, "Enter"},
+		{"if", "-t", "=" + name, "-F", "#{pane_in_mode}", "send-keys -t =" + name + " -X cancel"},
+		{"send-keys", "-t", "=" + name, "-l", "--", msg},
+		{"send-keys", "-t", "=" + name, "Enter"},
 	} {
 		if _, err := s.Tmux(ctx, argv...); err != nil {
 			return Escape(err.Error())
@@ -241,10 +241,10 @@ func (s *Service) sendKey(ctx context.Context, name, key string) (string, error)
 		return "", errors.New(refusal)
 	}
 	steps := [][]string{
-		{"if", "-t", name, "-F", "#{pane_in_mode}", "send-keys -t " + name + " -X cancel"},
+		{"if", "-t", "=" + name, "-F", "#{pane_in_mode}", "send-keys -t =" + name + " -X cancel"},
 	}
 	for _, k := range keys {
-		steps = append(steps, []string{"send-keys", "-t", name, k})
+		steps = append(steps, []string{"send-keys", "-t", "=" + name, k})
 	}
 	for _, argv := range steps {
 		if _, err := s.Tmux(ctx, argv...); err != nil {

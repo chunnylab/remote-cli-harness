@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type textStyle struct {
@@ -664,19 +665,12 @@ func parseANSILines(raw string) [][]styledChar {
 			i++
 			continue
 		}
-		r, size := decodeRune(raw[i:])
+		r, size := utf8.DecodeRuneInString(raw[i:])
 		cur = append(cur, styledChar{r: r, style: st})
 		i += size
 	}
 	lines = append(lines, cur)
 	return lines
-}
-
-func decodeRune(s string) (rune, int) {
-	for _, r := range s {
-		return r, len(string(r))
-	}
-	return 0, 1
 }
 
 func applySGR(st *textStyle, params string) {

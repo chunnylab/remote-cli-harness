@@ -534,7 +534,7 @@ func (a *App) answerCallback(ctx context.Context, callbackID, text string) {
 	if callbackID == "" {
 		return
 	}
-	payload := map[string]any{"callback_query_id": callbackID, "parse_mode": "HTML"}
+	payload := map[string]any{"callback_query_id": callbackID}
 	if text != "" {
 		if r := []rune(text); len(r) > 180 {
 			text = string(r[:180])
@@ -559,6 +559,7 @@ func (a *App) sendReply(ctx context.Context, chatID int64, reply tmuxremote.Repl
 
 func (a *App) runTelegramLoop(ctx context.Context) {
 	var offset int64
+	voiceSem := make(chan struct{}, 2)
 	for {
 		if ctx.Err() != nil {
 			return
@@ -582,6 +583,12 @@ func (a *App) runTelegramLoop(ctx context.Context) {
 		}
 		var resp tgUpdateResponse
 		if err := json.Unmarshal(data, &resp); err != nil || !resp.OK {
+			log.Printf("getUpdates invalid response (retrying in 5s): err=%v ok=%v", err, resp.OK)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
 			continue
 		}
 		for _, upd := range resp.Result {
@@ -594,7 +601,16 @@ func (a *App) runTelegramLoop(ctx context.Context) {
 			case upd.Message != nil && strings.TrimSpace(upd.Message.Text) != "":
 				a.onTelegramMessage(ctx, upd.Message)
 			case upd.Message != nil && (upd.Message.Voice != nil || upd.Message.Audio != nil):
-				a.onVoiceMessage(ctx, upd.Message)
+				msg := upd.Message
+				select {
+				case voiceSem <- struct{}{}:
+					go func() {
+						defer func() { <-voiceSem }()
+						a.onVoiceMessage(ctx, msg)
+					}()
+				default:
+					_, _ = a.Send(ctx, msg.Chat.ID, msg.MessageThreadID, "Busy transcribing another voice message. Please try again in a moment.", nil)
+				}
 			}
 		}
 	}

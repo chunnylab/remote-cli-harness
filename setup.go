@@ -105,7 +105,7 @@ func formatEnvFile(vals map[string]string) string {
 	fmt.Fprintf(&b, "TELEGRAM_BOT_TOKEN=%s\n", get("TELEGRAM_BOT_TOKEN"))
 	b.WriteString("# Comma-separated Telegram chat IDs allowed to talk to this bot.\n")
 	fmt.Fprintf(&b, "TELEGRAM_ALLOWED_CHAT_IDS=%s\n\n", get("TELEGRAM_ALLOWED_CHAT_IDS"))
-	b.WriteString("# Remote CLI Harness Settings (/sessions /attach /detach /close /active /peek /send /unlock /lock)\n")
+	b.WriteString("# Remote CLI Harness Settings (/sessions /attach /close /active /peek /send /unlock /lock)\n")
 	b.WriteString("# Harness programs allowed to receive input without MFA (/unlock), comma-separated.\n")
 	fmt.Fprintf(&b, "SAY_PROGRAMS=%s\n", get("SAY_PROGRAMS"))
 	b.WriteString("# How long one /unlock lasts, in minutes (1-120).\n")
@@ -114,6 +114,40 @@ func formatEnvFile(vals map[string]string) string {
 	fmt.Fprintf(&b, "TOTP_SECRET=%s\n", get("TOTP_SECRET"))
 	b.WriteString("# Optional fallback Telegram topic ID when dynamic topic creation is unavailable.\n")
 	fmt.Fprintf(&b, "WATCH_TOPIC_ID=%s\n", get("WATCH_TOPIC_ID"))
+
+	known := map[string]bool{
+		"TELEGRAM_BOT_TOKEN":        true,
+		"TELEGRAM_ALLOWED_CHAT_IDS": true,
+		"SAY_PROGRAMS":              true,
+		"UNLOCK_MINUTES":            true,
+		"TOTP_SECRET":               true,
+		"WATCH_TOPIC_ID":            true,
+	}
+	sttKeys := []string{"STT_BIN", "STT_MODEL", "STT_KEYWORDS", "STT_CHUNK_SECONDS", "STT_CMD"}
+	wroteSTT := false
+	for _, k := range sttKeys {
+		known[k] = true
+		if v := get(k); v != "" {
+			if !wroteSTT {
+				b.WriteString("\n# Voice STT\n")
+				wroteSTT = true
+			}
+			fmt.Fprintf(&b, "%s=%s\n", k, v)
+		}
+	}
+	var extra []string
+	for k, v := range vals {
+		if !known[k] && strings.TrimSpace(v) != "" {
+			extra = append(extra, k)
+		}
+	}
+	if len(extra) > 0 {
+		sort.Strings(extra)
+		b.WriteString("\n# Additional settings\n")
+		for _, k := range extra {
+			fmt.Fprintf(&b, "%s=%s\n", k, get(k))
+		}
+	}
 	return b.String()
 }
 
@@ -194,7 +228,7 @@ func (s *setupIO) tgCall(ctx context.Context, token, method string, payload any)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, unwrapURLError(err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -550,7 +584,7 @@ func (s *setupIO) run(ctx context.Context, envPath string) error {
 	// 3. Allowed Harness Programs
 	curProgs := vals["SAY_PROGRAMS"]
 	if curProgs == "" {
-		curProgs = "*"
+		curProgs = "claude,agy"
 	}
 	if s.detectTmux != nil {
 		if progs := s.detectTmux(ctx); len(progs) > 0 {
@@ -675,8 +709,8 @@ func (s *setupIO) run(ctx context.Context, envPath string) error {
 		}
 	}
 
-	// Offer to restart systemd user service
-	if s.restartSvc != nil {
+	// Offer to restart systemd user service (skip inside Docker containers)
+	if _, err := os.Stat("/.dockerenv"); err != nil && s.restartSvc != nil {
 		ansRestart, err := s.prompt("\nRestart remote-cli-harness systemd user service now? [Y/n]: ")
 		if err == nil && (ansRestart == "" || strings.EqualFold(ansRestart, "y")) {
 			if err := s.restartSvc(ctx); err != nil {
