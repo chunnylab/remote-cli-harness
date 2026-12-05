@@ -31,7 +31,7 @@ func TestRenderScreenFormatsANSIAndURLs(t *testing.T) {
 	}
 }
 
-func TestRenderScreenTidiesDividersAndWrapsOnlyCodeOrBoxes(t *testing.T) {
+func TestRenderScreenTidiesDividersAndAvoidsCallouts(t *testing.T) {
 	raw := strings.Join([]string{
 		strings.Repeat("─", 80),
 		"> สวัสดีครับ",
@@ -42,8 +42,10 @@ func TestRenderScreenTidiesDividersAndWrapsOnlyCodeOrBoxes(t *testing.T) {
 
 	_, htmlBody := renderScreen(raw, 3600)
 	want := strings.Join([]string{
-		"<blockquote>&gt; สวัสดีครับ</blockquote>",
-		"<pre>    fmt.Println(\"code\")\n    fmt.Println(\"more\")</pre>",
+		"────────────",
+		"&gt; สวัสดีครับ",
+		"fmt.Println(\"code\")",
+		"fmt.Println(\"more\")",
 		"esc to cancel  accept-edits · medium",
 	}, "\n")
 	if htmlBody != want {
@@ -51,7 +53,7 @@ func TestRenderScreenTidiesDividersAndWrapsOnlyCodeOrBoxes(t *testing.T) {
 	}
 }
 
-func TestRenderScreenKeepsCenteredBannersAndInlineBoxCharsAsProse(t *testing.T) {
+func TestRenderScreenKeepsCenteredBannersAndBoxCharsWithoutPre(t *testing.T) {
 	raw := strings.Join([]string{
 		strings.Repeat("─", 40) + " Conversation compacted " + strings.Repeat("─", 40),
 		"                350 steps summarized · took 22s",
@@ -64,14 +66,14 @@ func TestRenderScreenKeepsCenteredBannersAndInlineBoxCharsAsProse(t *testing.T) 
 		"──── Conversation compacted ────",
 		"350 steps summarized · took 22s",
 		"  หรือกรอบ box-drawing แนวตั้ง (│, ┌, ╭ ฯลฯ) ยังเป็นข้อความปกติ",
-		"<pre>│ col1 │ col2 │</pre>",
+		"│ col1 │ col2 │",
 	}, "\n")
 	if htmlBody != want {
 		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
 	}
 }
 
-func TestRenderScreenUsesBlockquotesInlineCodeAndDiff(t *testing.T) {
+func TestRenderScreenPreservesInlineCodeWithoutBlockquotesOrPre(t *testing.T) {
 	raw := strings.Join([]string{
 		"◦ Thought for 5s",
 		"● Ran 2 commands",
@@ -84,45 +86,18 @@ func TestRenderScreenUsesBlockquotesInlineCodeAndDiff(t *testing.T) {
 
 	_, htmlBody := renderScreen(raw, 3600)
 	want := strings.Join([]string{
-		"<blockquote expandable>◦ Thought for 5s\n● Ran 2 commands\n• Edited <code>format.go</code></blockquote>",
+		"◦ Thought for 5s",
+		"● Ran 2 commands",
+		"• Edited <code>format.go</code>",
 		"แก้ไขไฟล์ <code>format.go</code> แล้ว",
-		"<pre><code class=\"language-diff\">@@ -1,2 +1,2 @@\n    -old\n    +new</code></pre>",
+		"@@ -1,2 +1,2 @@",
+		"-old",
+		"+new",
 	}, "\n")
 	if htmlBody != want {
 		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
 	}
-}
-
-func TestRenderScreenKeepsUnicodeTableInSinglePre(t *testing.T) {
-	raw := strings.Join([]string{
-		"  สรุปไฟล์หลัก:",
-		"   ไฟล์       │ ขนาด   │ รายละเอียด",
-		"  ────────────┼────────┼────────────",
-		"   main.go    │ 19 KB  │ ซอร์สโค้ดหลัก",
-	}, "\n")
-
-	_, htmlBody := renderScreen(raw, 3600)
-	want := strings.Join([]string{
-		"  สรุปไฟล์หลัก:",
-		"<pre>   ไฟล์       │ ขนาด   │ รายละเอียด\n  ────────────┼────────┼────────────\n   main.go    │ 19 KB  │ ซอร์สโค้ดหลัก</pre>",
-	}, "\n")
-	if htmlBody != want {
-		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
-	}
-}
-
-func TestRenderScreenKeepsBlockArtLogoInSinglePre(t *testing.T) {
-	raw := strings.Join([]string{
-		"      ▄▀▀▄        Antigravity CLI 1.5.22",
-		"     ▀▀▀▀▀▀       user@example.com",
-		"    ▀▀▀▀▀▀▀▀      Gemini 4 Hydrogen",
-		"   ▄▀▀    ▀▀▄     ~",
-		"  ▄▀▀      ▀▀▄",
-	}, "\n")
-
-	_, htmlBody := renderScreen(raw, 3600)
-	want := "<pre>" + raw + "</pre>"
-	if htmlBody != want {
-		t.Fatalf("htmlBody =\n%s\nwant:\n%s", htmlBody, want)
+	if strings.Contains(htmlBody, "<pre") || strings.Contains(htmlBody, "<blockquote") {
+		t.Fatalf("output must not contain <pre> or <blockquote>:\n%s", htmlBody)
 	}
 }

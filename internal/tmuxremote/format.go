@@ -24,9 +24,9 @@ var urlRe = regexp.MustCompile(`https?://[^\s<>"{}|\\^` + "`" + `]+`)
 
 // renderScreen converts raw tmux capture-pane output (including optional ANSI SGR
 // and OSC 8 hyperlinks) into a plain-text snapshot for diffing and readable
-// Telegram HTML: normal prose/status lines use native proportional text, long
-// dividers and wide column gaps are tidied, and only code/box/table blocks
-// are wrapped in <pre>.
+// Telegram HTML without <pre> or <blockquote> callout boxes. Long dividers and
+// wide column gaps are tidied, while ANSI styles, links, and inline <code> are
+// preserved.
 func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 	lines := parseANSILines(raw)
 	for i := range lines {
@@ -97,8 +97,6 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 	}
 	plain = pb.String()
 
-	kinds := classifyBlocks(lines)
-
 	var hb strings.Builder
 	if prefix != "" {
 		hb.WriteString("<i>")
@@ -106,284 +104,13 @@ func renderScreen(raw string, maxRunes int) (plain, htmlBody string) {
 		hb.WriteString("</i>\n")
 	}
 
-	curKind := blockProse
-	closeBlock := func(k blockKind) {
-		switch k {
-		case blockPre:
-			hb.WriteString("</pre>")
-		case blockDiff:
-			hb.WriteString("</code></pre>")
-		case blockPrompt, blockExpandable:
-			hb.WriteString("</blockquote>")
-		}
-	}
-	openBlock := func(k blockKind) {
-		switch k {
-		case blockPre:
-			hb.WriteString("<pre>")
-		case blockDiff:
-			hb.WriteString(`<pre><code class="language-diff">`)
-		case blockPrompt:
-			hb.WriteString("<blockquote>")
-		case blockExpandable:
-			hb.WriteString("<blockquote expandable>")
-		}
-	}
-
-	wroteAny := false
 	for i, line := range lines {
-		k := kinds[i]
-		if k == blockSkip {
-			continue
-		}
-		if k != curKind {
-			closeBlock(curKind)
-		}
-		if wroteAny {
+		if i > 0 {
 			hb.WriteByte('\n')
 		}
-		if k != curKind {
-			openBlock(k)
-			curKind = k
-		}
-		wroteAny = true
-		if k != blockPre && k != blockDiff {
-			line = tidyProseLine(line)
-		}
-		renderStyledLine(&hb, line, k != blockPre && k != blockDiff)
+		renderStyledLine(&hb, tidyProseLine(line), true)
 	}
-	closeBlock(curKind)
 	return plain, hb.String()
-}
-
-type blockKind int
-
-const (
-	blockProse blockKind = iota
-	blockPre
-	blockDiff
-	blockPrompt
-	blockExpandable
-	blockSkip
-)
-
-func classifyBlocks(lines [][]styledChar) []blockKind {
-	preFlags := classifyPreLines(lines)
-	kinds := make([]blockKind, len(lines))
-	isLog := make([]bool, len(lines))
-
-	for i, line := range lines {
-		if preFlags[i] {
-			kinds[i] = blockPre
-			continue
-		}
-		s := linePlainString(line)
-		trimmed := strings.TrimSpace(s)
-		if isPromptLine(trimmed) {
-			kinds[i] = blockPrompt
-			continue
-		}
-		if isLogLine(trimmed) {
-			isLog[i] = true
-		}
-	}
-
-	// Mark diff <pre> runs with blockDiff.
-	for i := 0; i < len(lines); {
-		if kinds[i] != blockPre {
-			i++
-			continue
-		}
-		j := i
-		hasDiff := false
-		for j < len(lines) && kinds[j] == blockPre {
-			trimmed := strings.TrimSpace(linePlainString(lines[j]))
-			if strings.HasPrefix(trimmed, "@@ ") || strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "--- ") || strings.HasPrefix(trimmed, "diff --git ") {
-				hasDiff = true
-			}
-			j++
-		}
-		if hasDiff {
-			for k := i; k < j; k++ {
-				kinds[k] = blockDiff
-			}
-		}
-		i = j
-	}
-
-	// Collapse 3+ consecutive thought/tool log lines into <blockquote expandable>.
-	for i := 0; i < len(lines); {
-		if !isLog[i] {
-			i++
-			continue
-		}
-		j := i
-		count := 0
-		for j < len(lines) && (isLog[j] || (len(lines[j]) == 0 && j+1 < len(lines) && isLog[j+1])) {
-			if isLog[j] {
-				count++
-			}
-			j++
-		}
-		if count >= 3 {
-			for k := i; k < j; k++ {
-				kinds[k] = blockExpandable
-			}
-		}
-		i = j
-	}
-
-	// Omit redundant standalone divider lines immediately wrapping a <blockquote> prompt.
-	for i, line := range lines {
-		if kinds[i] != blockProse {
-			continue
-		}
-		if _, ok := dividerRune(line); !ok {
-			continue
-		}
-		if (i > 0 && kinds[i-1] == blockPrompt) || (i+1 < len(lines) && kinds[i+1] == blockPrompt) {
-			kinds[i] = blockSkip
-		}
-	}
-
-	return kinds
-}
-
-func linePlainString(line []styledChar) string {
-	var b strings.Builder
-	for _, ch := range line {
-		b.WriteRune(ch.r)
-	}
-	return b.String()
-}
-
-func isPromptLine(trimmed string) bool {
-	return trimmed == ">" || trimmed == "❯" || strings.HasPrefix(trimmed, "> ") || strings.HasPrefix(trimmed, "❯ ")
-}
-
-func isLogLine(trimmed string) bool {
-	if strings.HasPrefix(trimmed, "... ") && strings.Contains(trimmed, "more action") {
-		return true
-	}
-	for _, b := range []string{"◦ ", "▸ ", "• ", "● "} {
-		if rest, ok := strings.CutPrefix(trimmed, b); ok {
-			for _, p := range []string{
-				"Thought", "Ran ", "Explored ", "Edited ", "Read ",
-				"Created ", "Updated ", "Deleted ", "Searched ",
-				"Bash(", "Read(", "Edit(", "Write(",
-			} {
-				if strings.HasPrefix(rest, p) {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return false
-}
-
-func classifyPreLines(lines [][]styledChar) []bool {
-	flags := make([]bool, len(lines))
-	deepIndent := make([]bool, len(lines))
-	for i, line := range lines {
-		flags[i], deepIndent[i] = isPreLine(line)
-	}
-	// Promote deeply indented lines (>=9 spaces) only when adjacent to a <pre> block;
-	// isolated deeply indented lines are centered UI text (e.g. compaction banners).
-	for pass := 0; pass < 2; pass++ {
-		for i := range lines {
-			if !deepIndent[i] || flags[i] {
-				continue
-			}
-			if (i > 0 && flags[i-1]) || (i+1 < len(lines) && flags[i+1]) {
-				flags[i] = true
-			}
-		}
-	}
-	// Keep single blank lines inside a <pre> block when both neighbors are <pre>.
-	for i := 1; i < len(lines)-1; i++ {
-		if len(lines[i]) == 0 && flags[i-1] && flags[i+1] {
-			flags[i] = true
-		}
-	}
-	return flags
-}
-
-func isPreLine(line []styledChar) (isPre bool, isDeepIndent bool) {
-	if len(line) == 0 {
-		return false, false
-	}
-	leadingSpaces := 0
-	hasTab := false
-	for _, ch := range line {
-		if ch.r == '\t' {
-			hasTab = true
-			break
-		}
-		if ch.r == ' ' {
-			leadingSpaces++
-			continue
-		}
-		break
-	}
-
-	var raw strings.Builder
-	for _, ch := range line {
-		raw.WriteRune(ch.r)
-	}
-	trimmed := strings.TrimSpace(raw.String())
-	if trimmed == "" {
-		return false, false
-	}
-
-	if isTableOrBoxLine(trimmed) || hasBlockArt(trimmed) {
-		return true, false
-	}
-	if strings.HasPrefix(trimmed, "@@ ") || strings.HasPrefix(trimmed, "+++ ") || strings.HasPrefix(trimmed, "--- ") {
-		return true, false
-	}
-	if isBulletLine(trimmed) {
-		return false, false
-	}
-	if hasTab || (leadingSpaces >= 4 && leadingSpaces <= 8) {
-		return true, false
-	}
-	if leadingSpaces >= 9 {
-		return false, true
-	}
-	return false, false
-}
-
-func isBulletLine(trimmed string) bool {
-	for _, p := range []string{"• ", "◦ ", "▸ ", "- ", "* ", "+ "} {
-		if strings.HasPrefix(trimmed, p) {
-			return true
-		}
-	}
-	return false
-}
-
-func isTableOrBoxLine(trimmed string) bool {
-	const boxRunes = "│┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬║"
-	for _, r := range trimmed {
-		if strings.ContainsRune(boxRunes, r) {
-			return true
-		}
-		break
-	}
-	if strings.Contains(trimmed, " │ ") || strings.ContainsRune(trimmed, '┼') || strings.ContainsRune(trimmed, '╬') {
-		return true
-	}
-	return strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2
-}
-
-func hasBlockArt(trimmed string) bool {
-	for _, r := range trimmed {
-		if r >= 0x2580 && r <= 0x259F {
-			return true
-		}
-	}
-	return false
 }
 
 // tidyProseLine shortens wide terminal dividers (standalone or inline), trims

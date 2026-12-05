@@ -20,9 +20,6 @@ func Escape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
-// pre puts a captured pane in a monospace block, so columns stay aligned.
-func pre(s string) string { return "<pre>" + Escape(s) + "</pre>" }
-
 type sessionInfo struct {
 	Name    string
 	Program string
